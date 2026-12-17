@@ -258,13 +258,13 @@ def test_the_coleads_shell_reaches_no_network_and_no_store_and_its_turn_leaves_n
 @pytest.mark.slow
 def test_a_ci_store_that_does_not_start_is_the_review_turns_infrastructure_failure(tmp_path, monkeypatch):
     """Main's ruling (C1-fix 2, as for a REPL that cannot start): a CI store (or shell) that does not start ends
-    the co-lead's review turn as its recorded failure, classified infrastructure, so the holder's call spends no
-    submission and no model is asked to retry a dead backend; the start is tried once and nothing of the turn
-    is left."""
+    the co-lead's review turn as its recorded failure, classified infrastructure, a passing failure the review
+    stage restarts with a fresh turn (``sandbox.review.review_failure``), and no model is asked to retry a dead
+    backend; the start is tried once and nothing of the turn is left."""
     import tempfile
     from pathlib import Path
 
-    from auto_research.agents.react import _colead_failure
+    from auto_research.sandbox.review import review_failure
     from auto_research.agents.roles import VerdictUnfiled
     from auto_research.store import ci
     from auto_research.store.config import RemoteStore
@@ -296,8 +296,9 @@ def test_a_ci_store_that_does_not_start_is_the_review_turns_infrastructure_failu
 
     failure, reviews, rows = asyncio.run(go())
     assert failure.stop == "infrastructure" and "did not start" in failure.reason, failure.reason
-    answer, refunded = _colead_failure(failure, "submit_for_review", chain=object())
-    assert refunded and "not counted against your budget" in answer.text, answer.text
+    classified = review_failure(failure)
+    assert classified is not None and classified.passing and classified.unfiled, classified
+    assert "did not start" in classified.what, classified.what
     assert len(starts) == 1, "a failed start is tried once per turn"
     (end,) = [r["data"] for r in rows if r.get("actor") == reviews.instance and r["event"] == "unit.turn.end"]
     assert end["outcome"] != "filed", end  # the review turn's recorded failure

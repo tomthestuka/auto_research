@@ -60,32 +60,23 @@ def _results(model, call):
     return model.seen[call][1]
 
 
-def test_a_failing_colead_is_an_error_result_and_the_lead_submits_again(tmp_path, monkeypatch):
-    overloaded = _VendorError(529, "overloaded_error: the vendor is busy")
-    outcome, model, built, queries, reviews, repo, store = _cycle(
-        tmp_path, monkeypatch, [[ONE], [SUBMIT], [SUBMIT], *FINISH], verdicts=[],
-        review_hook=_hook([overloaded, True]),
-    )
-    (failed,) = _results(model, 2)
-    assert ("The co-lead review did not run: its vendor did not answer (_VendorError: "
-            "overloaded_error: the vendor is busy). Nothing was committed, and this call is not "
-            "counted against your budget. Call submit_for_review again to have the work "
-            "reviewed.") in failed
-    assert outcome is not None and outcome.report is not None, "the lead's turn went on"
-    assert [r.status for r in outcome.authored] == ["committed"]
-    assert built[0][1].submits_used == 1, "the failed review was not counted"
+def test_a_rebuttal_review_failing_past_its_retries_is_one_counted_error_result(tmp_path, monkeypatch):
+    """``respond_to_review`` with ``tool_author_stage_retries`` 0: the co-lead's reconsideration fails on a
+    passing cause (a vendor's 500), so the review stage is spent at once; the holder reads one error result
+    naming the cause and its 1 attempt, the debate turn counted, and its next rebuttal is heard."""
+    from tests.test_stage_retry import stage_retries
 
-
-def test_a_failing_colead_on_a_rebuttal_is_an_error_result(tmp_path, monkeypatch):
+    stage_retries(tmp_path, monkeypatch, retries=0, wait_s=0)
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch, [[ONE], [SUBMIT], [REBUT], [REBUT], *FINISH], verdicts=[],
         review_hook=_hook([False, _VendorError(500, "internal error"), True]),
     )
     (failed,) = _results(model, 3)
-    assert "The co-lead review did not run: its vendor did not answer (_VendorError: internal error)" in failed
-    assert "Call respond_to_review again" in failed
+    assert ("The co-lead review did not run: its vendor did not answer (_VendorError: internal error), on 1 "
+            "attempt over the same tree. This lies outside the change. Nothing was committed; this call "
+            "counts against your budget.") in failed, failed
     assert [r.status for r in outcome.authored] == ["committed"]
-    assert built[0][1].debates_used == 1, "the failed reconsideration was not counted"
+    assert built[0][1].debates_used == 2, "the failed reconsideration was counted"
 
 
 def test_an_account_wide_colead_error_still_ends_the_run(tmp_path, monkeypatch):
@@ -181,21 +172,6 @@ def test_outside_a_cycle_a_colead_failure_is_raised_as_before(tmp_path):
         asyncio.run(scenario())
 
 
-def test_passing_failures_are_refunded_three_times_per_session(tmp_path, monkeypatch):
-    """Ruling C3c: the fourth passing co-lead failure on a link counts against its budget."""
-    busy = [_VendorError(529, "busy") for _ in range(4)]
-    outcome, model, built, queries, reviews, repo, store = _cycle(
-        tmp_path, monkeypatch, [[ONE], [SUBMIT], [SUBMIT], [SUBMIT], [SUBMIT], [SUBMIT], *FINISH],
-        verdicts=[], review_hook=_hook([*busy, True]),
-    )
-    assert "not counted against your budget" in _results(model, 4)[0]          # the third
-    (fourth,) = _results(model, 5)
-    assert ("its vendor did not answer (_VendorError: busy). After 3 such failures on this link were "
-            "not counted, this call counts against your budget, as will each further one.") in fourth
-    assert built[0][1].submits_used == 2 and built[0][1].colead_refunds == 3
-    assert [r.status for r in outcome.authored] == ["committed"]
-
-
 @pytest.mark.parametrize("fault, label", [
     ("correlated", "choosing the co-lead failed: ValueError: injected co-lead shares the author's provider"),
     ("resolve", "choosing the co-lead failed: KeyError"),
@@ -234,38 +210,3 @@ def test_a_review_set_up_fault_is_raised_as_what_it_is(tmp_path, monkeypatch, fa
     cause = raised.value.cause
     assert isinstance(cause, ReviewSetupError) and label in str(cause)
     assert "changeset" not in str(cause)
-
-
-
-def test_the_refunds_a_coding_link_grants_are_settings(tmp_path):
-    """Row CS3 (main's ruling 2026-12-16): how many passing co-lead failures, and how many passing CI-pipeline
-    infrastructure failures, a coding link refunds before they count are ``orchestration.yaml`` settings
-    (``tool_author_colead_refunds``, ``tool_author_infra_refunds``), read at the call: set to 1, the first of
-    each is refunded and the second counts, its text naming the setting's number."""
-    from types import SimpleNamespace
-
-    from auto_research.agents.react import _colead_failure, _gate_infrastructure_failure
-    from auto_research.agents.roles import VerdictUnfiled
-    from auto_research.schemas import GateReport
-    from auto_research.schemas.merge import CheckResult
-    from tests.invariants.drivers import open_run
-
-    def cut() -> VerdictUnfiled:
-        return VerdictUnfiled(agent="colead", provider="openai", stop="transient", cause=RuntimeError("cut"))
-
-    gate = GateReport(passed=False, infrastructure="passing", layer_b=[CheckResult(
-        name="infrastructure.ci_store", layer="B", passed=False, detail="the throwaway store did not start")])
-
-    async def go():
-        async with open_run(tmp_path, config={"tool_author_colead_refunds": 1, "tool_author_infra_refunds": 1}):
-            session = SimpleNamespace(colead_refunds=0, infra_refunds=0, submits_used=2)
-            reviews = [_colead_failure(cut(), "submit_for_review", chain=object(), session=session) for _ in range(2)]
-            gates = [_gate_infrastructure_failure(gate, session) for _ in range(2)]
-            return reviews, gates, session
-
-    (first, second), (infra_first, infra_second), session = asyncio.run(go())
-    assert first[1] is True and "not counted against your budget" in first[0].text, first[0].text
-    assert second[1] is False and "After 1 such failures on this link were not counted" in second[0].text, second
-    assert "not counted against your budget" in infra_first.text, infra_first.text
-    assert "after 1 such failures on this link were not counted" in infra_second.text, infra_second.text
-    assert session.colead_refunds == 1 and session.infra_refunds == 1 and session.submits_used == 1

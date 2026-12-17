@@ -2818,14 +2818,14 @@ async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
     unready = await _brief_unready(session, chain)
     if unready is not None:
         return unready
-    session.submits_used += 1
+    session.submits_used += 1  # once per call: a stage's retries are within it (user ruling 2026-12-17)
     try:
-        gate = await session.run_gate_step()
+        gate = await session.gate_stage()
     except asyncio.CancelledError:
         session.submits_used -= 1  # a submission the run's stop ended in flight is not charged (§9.7)
         raise
     if not gate.passed and gate.infrastructure:
-        return _gate_infrastructure_failure(gate, session)
+        return _gate_infrastructure_failure(gate)
     if not gate.passed:
         failed = [
             f"- [{c.layer}] {c.name}: {c.detail}"
@@ -2843,19 +2843,18 @@ async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
             )
         )
     try:
-        review = await session.run_review_step(gate)
+        # In a chain the review stage restarts a co-lead that failed for a passing cause; outside one
+        # (``drive_authoring``, the benchmarks) the review runs once and a failure is raised, as before.
+        review = await (session.review_stage(gate) if chain is not None else session.run_review_step(gate))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         # The tree could not be read for the review: an honest error to the lead, never a crash.
         return ToolOutcome(text=f"The co-lead review could not read the changeset: {exc}. "
                                 "Fix the tree with the coder, then submit_for_review.", is_error=True)
     except Exception as exc:
-        failed = _colead_failure(exc, SUBMIT_TOOL, chain, session)
+        failed = _colead_failure(exc, chain)
         if failed is None:
             raise
-        outcome, refund = failed
-        if refund:
-            session.submits_used -= 1  # a passing failure: the submission is not counted
-        return outcome
+        return failed  # counted: nothing committed
     if not review.approved:
         issues = "\n".join(f"- {i}" for i in review.issues) or review.rationale
         return ToolOutcome(
@@ -2874,104 +2873,65 @@ async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
     )
 
 
-def _gate_infrastructure_failure(gate: Any, session: Any) -> ToolOutcome:
-    """A CI pipeline that could not judge the change for a cause outside it (``GateReport.infrastructure``:
-    its throwaway store did not start, or the real store did not answer), as the lead reads it. As a
-    co-lead failure (C3c): a passing one is refunded, up to ``tool_author_infra_refunds`` (S7, ruling B)
-    per session; after those,
-    and for one likely to recur, the submission counts, so the link's own caps bound the retries."""
-    from auto_research.sandbox.merge_flow import _cap
+def _attempts(n: int) -> str:
+    return f"{n} attempt" + ("" if n == 1 else "s")
 
-    allowed = _cap("tool_author_infra_refunds", 3)
-    cause = "; ".join(c.detail for c in gate.layer_b if c.name.startswith("infrastructure.") and not c.passed)
-    refunded = int(getattr(session, "infra_refunds", 0) or 0)
-    if gate.infrastructure == "passing" and refunded < allowed:
-        session.infra_refunds = refunded + 1
-        session.submits_used -= 1
+
+def _gate_infrastructure_failure(gate: Any, *, persuaded: bool = False) -> ToolOutcome:
+    """A CI pipeline that could not judge the change for a cause outside it (``GateReport.infrastructure``:
+    its throwaway store did not start, or the real store did not answer), as the holder reads it once
+    the gate stage (``AuthoringSession.gate_stage``) is done with it: a passing cause on its every
+    attempt (``tool_author_stage_retries`` spent), or one likely to recur (never retried). Either way the
+    call counts, so the link's own caps bound the submissions; ``persuaded`` words it for a co-lead the
+    holder's rebuttal persuaded."""
+    from auto_research.sandbox.merge_flow import infrastructure_cause, stage_retries
+
+    lead = ("The co-lead is persuaded, but the CI pipeline could not judge the change" if persuaded
+            else "The CI pipeline could not judge the change")
+    cause = infrastructure_cause(gate)
+    if gate.infrastructure == "passing":
+        attempts = stage_retries()[0] + 1
         return ToolOutcome(text=(
-            f"The CI pipeline could not judge the change: {cause}. This lies outside the change; nothing was "
-            "committed and this call is not counted against your budget. Call submit_for_review again."),
-            is_error=True)
-    why = ("it is likely to recur until a human acts" if gate.infrastructure == "recurring"
-           else f"after {allowed} such failures on this link were not counted")
+            f"{lead}: {cause}, on {_attempts(attempts)} over the same tree. This lies outside the change. "
+            "Nothing was committed; this call counts against your budget. Say so in your report if it "
+            "recurs."), is_error=True)
     return ToolOutcome(text=(
-        f"The CI pipeline could not judge the change: {cause}. This lies outside the change, and {why}, so "
+        f"{lead}: {cause}. This lies outside the change, and it is likely to recur until a human acts, so "
         "this call counts against your budget. Nothing was committed. Say so in your report."), is_error=True)
 
 
-def _colead_failure(
-    exc: BaseException, tool: str, chain: Any, session: Any = None,
-) -> tuple[ToolOutcome, bool] | None:
+def _colead_failure(exc: BaseException, chain: Any) -> ToolOutcome | None:
     """A co-lead review whose model call failed, or that ended without a filed verdict
-    (``roles.VerdictUnfiled``, RC3), as the error result of the lead's ``tool`` (C3b), and whether
-    the call is refunded.
+    (``roles.VerdictUnfiled``, RC3), as the error result of the holder's call (C3b), once the review
+    stage (``AuthoringSession.review_stage``) is done with it; the call counts.
 
-    The co-lead's failure (its review turn's, row C1) ends neither the lead's turn nor the run. A passing
-    failure (overload, rate, an unreachable vendor, or a vendor's transient stop that left the
-    verdict unfiled) is refunded, so the lead may call again, up to ``tool_author_colead_refunds`` (ruling C3c) per session;
-    after those, and for one likely to recur (a refusal, a model call that fails before the vendor,
-    a budget spent without filing), it is counted, so the link's own caps bound the retries. The
-    lead's text names the cause. ``None`` — raised as before — for an account-wide failure (ruling
+    The co-lead's failure (its review turn's, row C1) ends neither the holder's turn nor the run. Its
+    classification is ``sandbox.review.review_failure``'s: a passing one reaches here only with the
+    stage's retries spent (``tool_author_stage_retries``), named with its attempts; one likely to recur
+    (a refusal, a model call that fails before the vendor, a budget spent without filing, a call past
+    its backstop) was never retried. ``None`` (raised as before) for an account-wide failure (ruling
     (c)), any other exception, and outside a chain (``drive_authoring``, whose path backs published
     measurements).
     """
-    from auto_research.agents.roles import ModelCallFailed, VerdictUnfiled
-    from auto_research.models.providers._streaming import AttemptTimeout
-    from auto_research.models.retry import is_transient_provider_error
-    from auto_research.sandbox.merge_flow import _cap
+    from auto_research.sandbox.merge_flow import stage_retries
+    from auto_research.sandbox.review import review_failure
 
-    if chain is None or not isinstance(exc, ModelCallFailed) or exc.account_wide:
+    failure = review_failure(exc) if chain is not None else None
+    if failure is None:
         return None
-    cause = f"{type(exc.cause).__name__}: {str(exc.cause)[:300]}"
-    unfiled = isinstance(exc, VerdictUnfiled)
-    if unfiled:
-        # Its shell or CI store not starting (row C1-fix) lies outside the change, as a vendor's stop does.
-        what, passing = f"ended without a verdict: {exc.reason}", exc.stop in ("transient", "infrastructure")
+    if failure.passing:
+        attempts = stage_retries()[0] + 1
+        text = (f"The co-lead review {failure.what}, on {_attempts(attempts)} over the same tree. This lies "
+                "outside the change. Nothing was committed; this call counts against your budget. Say so "
+                "in your report if it recurs.")
+    elif failure.unfiled:
+        text = (f"The co-lead review {failure.what}. Nothing was committed; this call counts against your "
+                "budget. Say so in your report if it recurs.")
     else:
-        # A call past its backstop is likely to recur: counted, never refunded (user ruling
-        # 2026-12-02); it falls to the counted text below, which names its limit.
-        what, passing = (f"did not run: its vendor did not answer ({cause})",
-                         is_transient_provider_error(exc.cause, exc.provider)
-                         and not isinstance(exc.cause, AttemptTimeout))
-    refunded = int(getattr(session, "colead_refunds", 0) or 0)
-    allowed = _cap("tool_author_colead_refunds", 3)
-    if passing and refunded >= allowed:
-        return ToolOutcome(
-            text=(
-                f"The co-lead review {what}. After "
-                f"{allowed} such failures on this link were not counted, this call counts "
-                "against your budget, as will each further one. Nothing was committed. Say so in "
-                "your report if it recurs."
-            ),
-            is_error=True,
-        ), False
-    if passing:
-        if session is not None:
-            session.colead_refunds = refunded + 1
-        return ToolOutcome(
-            text=(
-                f"The co-lead review {what}. Nothing was "
-                f"committed, and this call is not counted against your budget. Call {tool} again "
-                "to have the work reviewed."
-            ),
-            is_error=True,
-        ), True
-    if unfiled:
-        return ToolOutcome(
-            text=(
-                f"The co-lead review {what}. Nothing was committed; this call counts against your "
-                "budget. Say so in your report if it recurs."
-            ),
-            is_error=True,
-        ), False
-    return ToolOutcome(
-        text=(
-            f"The co-lead review did not run: its model call failed ({cause}), and the same "
-            f"request is likely to fail again. Nothing was committed; this call counts against "
-            "your budget. Say so in your report if it recurs."
-        ),
-        is_error=True,
-    ), False
+        text = (f"The co-lead review did not run: its model call failed ({failure.cause}), and the same "
+                "request is likely to fail again. Nothing was committed; this call counts against your "
+                "budget. Say so in your report if it recurs.")
+    return ToolOutcome(text=text, is_error=True)
 
 
 async def _brief_unready(session: Any, chain: Any) -> ToolOutcome | None:
@@ -3134,21 +3094,20 @@ async def _respond_now(session: Any, message: str, chain: Any) -> ToolOutcome:
     unready = await _brief_unready(session, chain)
     if unready is not None:
         return unready
-    session.debates_used += 1
+    session.debates_used += 1  # once per call: a stage's retries are within it (user ruling 2026-12-17)
     try:
-        review = await session.run_review_step(session.last_gate, lead_rebuttal=message)
+        # The review stage restarts a failed reconsideration with the same rebuttal and prior verdict.
+        review = await (session.review_stage(session.last_gate, lead_rebuttal=message) if chain is not None
+                        else session.run_review_step(session.last_gate, lead_rebuttal=message))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         # The tree could not be read for the review: an honest error to the lead, never a crash.
         return ToolOutcome(text=f"The co-lead review could not read the changeset: {exc}. "
                                 "Fix the tree with the coder, then submit_for_review.", is_error=True)
     except Exception as exc:
-        failed = _colead_failure(exc, RESPOND_TO_REVIEW_TOOL, chain, session)
+        failed = _colead_failure(exc, chain)
         if failed is None:
             raise
-        outcome, refund = failed
-        if refund:
-            session.debates_used -= 1  # a passing failure: the turn is not counted
-        return outcome
+        return failed  # counted: nothing committed
     if not review.approved:
         issues = "\n".join(f"- {i}" for i in review.issues) or review.rationale
         return ToolOutcome(
@@ -3159,13 +3118,9 @@ async def _respond_now(session: Any, message: str, chain: Any) -> ToolOutcome:
             )
         )
     # Persuaded — re-validate the immovable gate (the tree may have changed) before committing.
-    gate = await session.run_gate_step()
+    gate = await session.gate_stage()
     if not gate.passed and gate.infrastructure:
-        cause = "; ".join(c.detail for c in gate.layer_b if c.name.startswith("infrastructure.") and not c.passed)
-        return ToolOutcome(text=(
-            f"The co-lead is persuaded, but the CI pipeline could not judge the change again: {cause}. This "
-            "lies outside the change; nothing was committed. Call submit_for_review to run the pipeline "
-            "and the review again."), is_error=True)
+        return _gate_infrastructure_failure(gate, persuaded=True)
     if not gate.passed:
         failed = "\n".join(
             f"- [{c.layer}] {c.name}: {c.detail}"

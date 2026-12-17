@@ -1752,9 +1752,10 @@ class VerdictUnfiled(ModelCallFailed):
     (``stop``: ``refusal``, or ``transient``, a vendor ending the response early). Its honest
     failure: the loop recorded it (``grace_exhausted`` or ``no_report``) and nothing is composed on
     its behalf. ``reason`` says why in plain words, for the lead. A :class:`ModelCallFailed`, so the
-    pipeline contains it as a failed review of the lead's call (``agents.react._colead_failure``:
-    a transient stop refunded as a vendor's passing failure, any other counted), never as the
-    lead's own failure."""
+    pipeline contains it as a failed review of the lead's call (``sandbox.review.review_failure``: a
+    transient or infrastructure stop is a passing failure the review stage retries with a fresh review
+    turn, ``AuthoringSession.review_stage``; any other is counted at once), never as the lead's own
+    failure."""
 
     def __init__(self, *, agent: str, cause: BaseException, provider: str = "",
                  stop: str | None = None) -> None:

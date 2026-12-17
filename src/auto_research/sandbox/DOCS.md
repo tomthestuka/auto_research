@@ -1533,10 +1533,10 @@ with the runtime's own functions, as Layer-B checks:
   the pipeline could not keep its own copy, a full disk while caching) fail the tests job and set
   `GateReport.infrastructure` — only when every failing check is one. Both `infrastructure.real_store`
   and `infrastructure.ci_copy` are `recurring` (`_INFRA_RECURRING`; main's ruling 2026-12-15), the rest
-  `passing`, under the existing policy (`agents/DOCS.md`, `react._gate_infrastructure_failure`): a
-  `passing` failure is refunded to the holder's submit up to `tool_author_infra_refunds` (default 3) per session, a
-  `recurring` one counts against the submission budget (likely to recur until a human acts, so the
-  link's caps bound the retries); neither is judged against the change. A run
+  `passing`: a `passing` failure is run again on the same tree within the holder's call by the gate stage
+  (`AuthoringSession.gate_stage`, `tool_author_stage_retries`), its retries spent counting the submission; a
+  `recurring` one counts at once (likely to recur until a human acts, so the link's caps bound the
+  submissions; `react._gate_infrastructure_failure` words either); neither is judged against the change. A run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
   one declaring a store tool (ruling C) or one whose tests name a data set (main's ruling Q6), or it is a
   declared `ci.yaml` job's whose tests take the toolkit's `store` or `seed` fixture
@@ -1656,13 +1656,50 @@ its state, `spec1: not committed`, shown to the co-lead as a fact, user ruling 6
   investigates surrounding code/conventions, then files its verdict as its report through its own
   `turn_end` (RC3; `agents/DOCS.md`, `verdict_problems`). An unfiled review raises
   `roles.VerdictUnfiled`, which `submit_for_review`/`respond_to_review` answer as a co-lead
-  failure (`react._colead_failure`: a vendor's transient stop refunded within `tool_author_colead_refunds`, any
-  other counted), never a commit.
+  failure (`review_failure` classifies it; a passing one is retried with a fresh review turn by
+  `AuthoringSession.review_stage`; what reaches the holder, `react._colead_failure`, counts), never a commit.
+
+**`review_failure(exc) -> ReviewFailure | None`** (module stage_retry, row SR1): a co-lead review's failure
+classified, `ReviewFailure(what, passing, unfiled, cause)` (a NamedTuple): `what` how it failed as the holder
+reads it after "The co-lead review ", `passing` whether a retry may pass (a `VerdictUnfiled` whose stop is
+`transient` or `infrastructure`; a `ModelCallFailed` whose cause `models.retry.is_transient_provider_error` and is
+no `AttemptTimeout`), `unfiled` (a `VerdictUnfiled`), `cause` (`<type>: <message>`, 300 characters). `None` for
+anything but a `ModelCallFailed` and for an account-wide one (raised as it is).
 
 Heavy agent/source imports are deferred into the functions (mirroring `merge_flow`), so
 importing the sandbox package never pulls the agent stack. Deterministic coverage in
 `tests/test_review.py` (decorrelation routing, the diff bundle over a throwaway git repo, and
 the hook mapping a fake-model verdict — no live LLM).
+
+### Stage retries — `AuthoringSession.gate_stage` / `review_stage` (module stage_retry)
+
+User ruling 2026-12-17: "each stage's failure should retry within the stage". A submission is a chain of stages;
+each retries its own infrastructure failure, keeping everything upstream, and the holder's call is counted once:
+
+```
+holder ─ submit_for_review ─► [gate] ─pass─► [review] ─approve─► [commit/landing] ─► COMMITTED
+  gate infrastructure "passing"  ─► gate_stage runs the CI pipeline again on the same tree
+  co-lead fails, passing cause   ─► review_stage: a fresh keyed review turn, same tree, same gate report
+                                    (and the same rebuttal and prior verdict on respond_to_review)
+  retries spent                  ─► one failure to the holder naming the stage, its cause, its attempts; counted
+  a cause likely to recur        ─► no retry; counted
+```
+
+- `gate_stage()` — `run_gate_step` retried while the report's `infrastructure` is `"passing"`; returns the last
+  report (passed, failing, `"recurring"`, or `"passing"` with the retries spent).
+- `review_stage(gate, *, lead_rebuttal=None)` — `run_review_step` retried while `review_failure(exc).passing`;
+  re-raises the last failure when spent and anything else at once (an account-wide failure, an unreadable tree, a
+  fault of ours). A session the run's stop halted starts no further review attempt (it holds at the stop and its
+  call ends as the stop's cancel ends it).
+- Both run under tenacity's `AsyncRetrying` (`_stage`: `stop_after_attempt(retries + 1)`,
+  `wait_exponential(multiplier=wait_s)`, `retry_if_result` / `retry_if_exception`, `reraise`,
+  `retry_error_callback`), the setting `tool_author_stage_retries: {retries, wait_s}` read at the call
+  (`merge_flow.stage_retries()`, defaults 2 and 10). The wait between attempts ends at the halt
+  (`_wait_unless_halted` on the event `halt()` sets), so a stop never sits a wait out; a `CancelledError` passes
+  untouched. Before each wait one ledger line `pipeline.stage.retry` (`STAGE_RETRY_EVENT`, level 4) records
+  `{toolkit, link, stage: "gate"|"review", attempt, cause, wait_s}`; `cause` is the gate's failing
+  `infrastructure.*` details (`merge_flow.infrastructure_cause`) or the review failure's `what`.
+- Residual: the commit stage does not retry: it needs an idempotent landing (detect a commit already on the branch) and a transient class for git errors first.
 
 ### The coding pipeline as built (the Phase 2 spec, moved here from `CLAUDE_p2.md` §9)
 
@@ -1985,7 +2022,9 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   (one warm-session coder turn → response text; L0 self-correction inside), `run_gate_step()` →
   `GateReport` (applies the §9.9 commit-backstop, then the deterministic gate — mechanical, only
   *satisfiable*), `run_review_step(gate)` → `ToolReviewVerdict` (the provider-decorrelated
-  co-lead — *debatable*), `commit(message)` → sha (the only commit path; records `last_commit_sha`, appends to
+  co-lead — *debatable*), `gate_stage()` → `GateReport` and `review_stage(gate, *, lead_rebuttal=None)` →
+  `ToolReviewVerdict` (the two steps as stages that retry their own passing infrastructure failure, below),
+  `commit(message)` → sha (the only commit path; records `last_commit_sha`, appends to
   `commits` — every SHA the session landed, oldest first — and advances the per-attempt base ref,
   in memory and on disk), `pending_changes()` → bool
   (whether the tree holds unlanded work — False right after a commit, True again on the next
@@ -2771,3 +2810,4 @@ says otherwise.
 - 2026-12-17 — Row R3 (module ui_launch_nav): both coder harnesses record the call's `id` on `coder.tool_use` and Claude's
   `coder.tool_result` records `tool_use_id`; additive, no `LEDGER_FORMAT` bump (the UI fold joins by them).
 - 2026-12-17 — Row H1 (module ui_harness): `coder.session_start` carries `runtime`, the pipeline the coder member selected (`AuthoringSession(coder_runtime=)`, set by `build_authoring_session`); additive, no `LEDGER_FORMAT` bump.
+- 2026-12-17 — Module stage_retry, row SR1: `AuthoringSession.gate_stage` / `review_stage` (tenacity `AsyncRetrying` under `tool_author_stage_retries`, a `pipeline.stage.retry` line before each wait, the wait ending at the halt), `review.review_failure` / `ReviewFailure` (the classification moved from `react._colead_failure`), `merge_flow.stage_retries`, `infrastructure_cause`, `STAGE_RETRY_EVENT`; `colead_refunds` / `infra_refunds` removed.

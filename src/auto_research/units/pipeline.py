@@ -111,7 +111,7 @@ REOPEN_EVENT = "pipeline.link.reopen"
 #: brief would take (``spec<first>``), so a resume files the briefs again under the ids they were filed at.
 FILING_EVENT = "pipeline.chain.filing"
 #: The session counters a reopened link carries over.
-COUNTERS = ("submits_used", "debates_used", "colead_refunds", "infra_refunds")
+COUNTERS = ("submits_used", "debates_used")
 
 #: How a drive tool's call the run stopped in is answered when its holder had coding links open.
 INTERRUPTED_DRIVE = ("{tool} was interrupted when the run stopped at {time}. The coding links open then "

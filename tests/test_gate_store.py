@@ -724,39 +724,6 @@ def test_the_mirror_is_the_default_store_else_the_first_and_none_without_a_block
     assert ci.mirror_of({}) is None
 
 
-# ── ruling B on the lead's side: an infrastructure failure does not spend a submission ────────────
-
-
-@pytest.mark.parametrize("kind, counted", [("passing", 1), ("recurring", 2)])
-def test_an_infrastructure_failure_of_the_ci_pipeline_is_not_the_coders(tmp_path, monkeypatch, kind, counted):
-    """Through the lead's real cycle (``tests/test_chain_advance.py``'s wiring): the first submission's
-    CI pipeline reports a fault outside the change; a passing one is refunded (the lead submits again
-    at no cost), one likely to recur counts. The report stands for the gate's (its own tests above
-    produce both kinds); the cycle, the session and the submit tool are production's."""
-    import tests.test_chain_advance as chain
-    from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport
-    from tests.test_colead_failure import ONE  # the holder's one-link chain
-
-    real = chain._pass_gate
-    reports = [GateReport(
-        passed=False, jobs=tuple(GateJob(name=j, status="fail" if j == "tests" else "pass") for j in GATE_JOBS),
-        layer_b=[CheckResult(name=gate.INFRA_STORE_START if kind == "passing" else gate.INFRA_REAL_STORE,
-                             layer="B", passed=False, detail="the throwaway store did not start (boom)")],
-        infrastructure=kind)]
-
-    async def first_fails(worktree, spec):
-        return reports.pop(0) if reports else await real(worktree, spec)
-
-    monkeypatch.setattr(chain, "_pass_gate", first_fails)
-    outcome, model, built, *_ = chain._cycle(tmp_path, monkeypatch, [[ONE], [chain.SUBMIT], [chain.SUBMIT],
-                                                                     *chain.FINISH], verdicts=[True])
-    (said,) = model.seen[2][1]
-    assert "The CI pipeline could not judge the change: the throwaway store did not start (boom)" in said
-    assert ("not counted against your budget" in said) == (kind == "passing"), said
-    assert [r.status for r in outcome.authored] == ["committed"]
-    assert built[0][1].submits_used == counted
-
-
 # ── main's ruling B: a manifest names only configured stores ──────────────────────────────────────
 
 
