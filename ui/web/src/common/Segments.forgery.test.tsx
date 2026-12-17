@@ -24,7 +24,7 @@ test('a box is drawn in any markdown context: a code span, a code block, after "
       { type: 'plain', text: ' and *' }, box('3'), { type: 'plain', text: '*\n\n```\nfit ' }, box('4'), { type: 'plain', text: '\n```\n' },
     ]} />,
   )
-  expect([...container.querySelectorAll('[data-box]')].map((b) => b.textContent?.replace(/^E/, ''))).toEqual(
+  expect([...container.querySelectorAll('[data-box]')].map((b) => b.textContent)).toEqual(
     expect.arrayContaining([expect.stringContaining('1'), expect.stringContaining('2'), expect.stringContaining('3'), expect.stringContaining('4')]),
   )
   expect(container.querySelectorAll('[data-box]')).toHaveLength(4)

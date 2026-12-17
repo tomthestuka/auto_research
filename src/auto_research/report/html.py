@@ -47,7 +47,7 @@ from auto_research.provenance.calls import LedgerCall, calls_by_receipt, ledger_
 from auto_research.provenance.store import NOT_EVIDENCE_NAMES
 from auto_research.report.figures import stage_figure_receipts
 from auto_research.report.render import (
-    BOX_LETTER, BOX_MEANING, MAX_TABLE_ROWS, receipt_box, report_attributions,
+    BOX_MEANING, MAX_TABLE_ROWS, receipt_box, report_attributions,
 )
 from auto_research.schemas.artifacts import InputFile, Receipt
 from auto_research.schemas.report import Retirement
@@ -1162,14 +1162,13 @@ h2{font-size:1.22rem;line-height:1.3;letter-spacing:-.012em;font-weight:640;marg
 button.num,button.cite,button.more,button.close,button.copy{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
 button.num{font-variant-numeric:tabular-nums}
 button.box,.tag{color:var(--b);background:var(--bb);border:1px var(--bs) var(--b);border-radius:6px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
-button.box{padding:.02em .32em .02em .22em;font-weight:560;line-height:1.4}
+button.box{padding:.02em .32em;font-weight:560;line-height:1.4}
 button.box-paper,.tag.box-paper{border-width:3px}
 button.box:hover{background:color-mix(in oklab,var(--bb),var(--b) 10%)}
-.tag{display:inline-block;padding:0 .4em 0 .25em;font:600 .74rem/1.55 var(--font-sans);white-space:nowrap}
-button.box::before,.tag::before{display:inline-block;font:700 .64em/1 var(--font-mono);padding:.2em .32em;margin-right:.32em;border-radius:3px;background:var(--b);color:var(--bb);vertical-align:.16em}
-""" + "".join(f'.box-{box.value}::before{{content:"{letter}"}}\n' for box, letter in BOX_LETTER.items()) + """button:focus-visible,summary:focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:6px}
+.tag{display:inline-block;padding:0 .4em;font:600 .74rem/1.55 var(--font-sans);white-space:nowrap}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:6px}
 button.cite{font:.8em/1.4 var(--font-mono);color:var(--muted-foreground);text-decoration:underline dotted;text-underline-offset:3px}
-button.cite.box{text-decoration:none;color:var(--b);padding:.05em .35em .05em .2em}
+button.cite.box{text-decoration:none;color:var(--b);padding:.05em .35em}
 figure{margin:2.2rem 0}
 figure.fig .plate{background:#fff;border:1px solid var(--border);border-radius:var(--radius);padding:.9rem;display:flex;justify-content:center}
 .plate img{display:block;max-width:100%;height:auto}

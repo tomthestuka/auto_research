@@ -36,3 +36,20 @@ describe('row F2 — paper boxes', () => {
     expect(box).toHaveAccessibleDescription(/lib:p4.*Table 2/)
   })
 })
+
+describe('row R2 — no box letter (user ruling 2026-12-17)', () => {
+  // The box shows its value alone; its colour, tint and border tell the kinds apart, and the kind is named in a word
+  // in its tooltip and accessible description.
+  test('R2 a box shows its value alone, its kind named in words', () => {
+    const kinds = ['evidence', 'choice', 'fixed', 'paper'] as const
+    const { container } = render(
+      <Segments segments={kinds.map((kind) => ({ type: 'box' as const, kind, shown: '0.21', handle: `a1:r3#/${kind}`, locator: null }))} />,
+    )
+    for (const kind of kinds) {
+      const box = container.querySelector(`[data-box="${kind}"]`)!
+      const visible = [...box.childNodes].filter((n) => !(n instanceof HTMLElement && n.hidden)).map((n) => n.textContent).join('')
+      expect(visible).toBe('0.21')
+      expect(box).toHaveAccessibleDescription(new RegExp(`^${kind}: `))
+    }
+  })
+})

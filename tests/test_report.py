@@ -238,12 +238,11 @@ def test_each_value_and_quote_is_typeset_in_its_boxs_macro_after_xcolor(tmp_path
     assert head.index("\\usepackage{xcolor}") < head.index("{hyperref}")
     for name, rgb in (("arEvidence", "0A7D33"), ("arChoice", "0B57D0"), ("arFixed", "6B6B70"), ("arPaper", "9A5400")):
         assert f"\\definecolor{{{name}}}{{HTML}}{{{rgb}}}" in head
-        letter = name[2]  # E, C, F, P: each box carries its letter, so it reads without colour (D1)
+        # A value framed in its colour on a tint of it, no letter before it (user ruling 2026-12-17).
         assert (f"\\DeclareRobustCommand{{\\{name}}}[1]{{\\begingroup\\setlength{{\\fboxsep}}{{1pt}}"
-                f"\\fcolorbox{{{name}}}{{{name}!12}}{{\\strut\\begingroup\\scriptsize\\sffamily {letter}\\endgroup\\,#1}}") in head
-        # A quote is coloured text after its letter, never a box, so a long one breaks across lines (F2).
-        assert (f"\\DeclareRobustCommand{{\\{name}Quote}}[1]{{\\textcolor{{{name}}}"
-                f"{{\\begingroup\\scriptsize\\sffamily {letter}\\endgroup\\,#1}}}}") in head
+                f"\\fcolorbox{{{name}}}{{{name}!12}}{{\\strut#1}}\\endgroup}}") in head
+        # A quote is coloured text, no letter, never a box, so a long one breaks across lines (F2).
+        assert f"\\DeclareRobustCommand{{\\{name}Quote}}[1]{{\\textcolor{{{name}}}{{#1}}}}" in head
     body = tex[tex.index("\\maketitle"):]
     legend = body[:body.index("\\begin{abstract}")]
     assert all(f"\\{m}{{{b}}}" in legend for m, b in (("arEvidence", "evidence"), ("arChoice", "choice"),

@@ -838,14 +838,19 @@ def test_a_table_and_a_figure_shown_from_their_receipts_carry_their_box(tmp_path
         assert f"\\arEvidence{{\\protect\\hyperlink{{{_anchor(parsed.handle)}}}" not in tex
 
 
-def test_each_box_carries_its_letter_on_the_page():
-    """Main's call D1: E, C, F, P before every boxed value, reference and legend tag, so the boxes
-    read without colour."""
+def test_no_letter_is_drawn_before_a_box_or_a_class_tag():
+    """User ruling 2026-12-17 (retiring main's call D1): no E, C, F, P before a boxed value, a boxed
+    reference or a class tag (popover, legend), so the report reads as prose; each box keeps its
+    colour, tint and border style, which tell the classes apart without colour, and the popover and
+    the legend name the class in a word (``test_each_value_and_quote_is_drawn_in_its_box_and_says_what_the_box_means``'s
+    "Evidence</span>", the legend's chips)."""
     from auto_research.report.html import _CSS
 
-    for box, letter in (("evidence", "E"), ("choice", "C"), ("fixed", "F"), ("paper", "P")):
-        assert f'.box-{box}::before{{content:"{letter}"}}' in _CSS
-    assert "button.box::before,.tag::before{" in _CSS
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", _CSS)
+    assert [sel.strip() for sel, body in rules
+            if "content:" in body and re.search(r"\.(box|tag)\b|data-box", sel)] == []
+    for box, style in (("evidence", "solid"), ("choice", "dashed"), ("fixed", "dotted"), ("paper", "double")):
+        assert f".box-{box}{{--b:var(--box-{box});--bb:var(--box-{box}-bg);--bs:{style}}}" in _CSS
 
 
 # -- the page's look (module report_polish, rows P1–P6; main's rulings 2026-12-08) ---------------------
