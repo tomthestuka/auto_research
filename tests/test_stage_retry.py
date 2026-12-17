@@ -226,18 +226,34 @@ def test_a_recurring_ci_infrastructure_failure_is_not_retried(tmp_path, monkeypa
     assert len(model.gate_specs) == 2 and built[0][1].submits_used == 2
 
 
+class _VendorError(Exception):
+    """A provider error as an SDK raises it: a status code and a message (outside the code under test)."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status
+
+
 class _RecordingColead:
-    """The co-lead's model (``tests/test_colead_failure.py``'s), keeping what each call was sent."""
+    """The co-lead's model: one turn per review that files the verdict (``True``/``False``) or raises (an
+    exception), keeping what each call was sent."""
 
     def __init__(self, verdicts):
-        from tests.test_colead_failure import _ColeadModel
-
-        self.inner = _ColeadModel(verdicts)
+        self.verdicts = list(verdicts)
         self.sent: list[list] = []
 
-    async def call(self, messages, **kwargs):
+    async def call(self, messages, **_kwargs):
+        from tests.test_colead_verdict_filed import filing
+
         self.sent.append(list(messages))
-        return await self.inner.call(messages, **kwargs)
+        verdict = self.verdicts.pop(0)
+        if isinstance(verdict, BaseException):
+            raise verdict
+        return filing({
+            "approved": verdict, "rationale": "ok" if verdict else "the edge case is untested",
+            "issues": [] if verdict else ["edge case untested"],
+            "commit_summary": "Add tool_0" if verdict else "",
+        })
 
 
 def _recording_hook(verdicts):
@@ -254,7 +270,7 @@ def test_a_rebuttal_review_failing_on_a_passing_cause_is_restarted_with_the_rebu
     starts a fresh turn carrying the same rebuttal and prior verdict, which is persuaded; one debate turn
     counted, one commit."""
     import tests.test_chain_advance as chain
-    from tests.test_colead_failure import ONE, _VendorError
+    from tests.test_colead_failure import ONE
 
     stage_retries(tmp_path, monkeypatch, retries=2, wait_s=0)
     hook, colead = _recording_hook([False, _VendorError(529, "overloaded"), True])
@@ -297,7 +313,7 @@ def test_the_stage_retries_are_one_setting_and_the_refunds_are_gone(tmp_path, mo
     from auto_research.config_paths import repo_config_dir
     from auto_research.units.pipeline import COUNTERS
     from tests.doubles import EventRecorder
-    from tests.test_colead_failure import ONE, _VendorError
+    from tests.test_colead_failure import ONE
 
     stage_retries(tmp_path, monkeypatch, retries=0, wait_s=0)
     hook, colead = _recording_hook([_VendorError(529, "busy"), True])
@@ -456,23 +472,25 @@ def test_the_landings_rereview_at_a_moved_base_retries_on_a_passing_failure(kit,
     """The rebased change's patch changed, so the co-lead reviews it again; that review fails on an overloaded
     vendor. The landing's review stage starts a fresh review turn and the change lands, counted once; with
     retries 1 and both failing, nothing lands and the submission counts (main's Q2)."""
-    from tests.test_colead_failure import _VendorError
-    from tests.test_merge_queue import _Colead, _tip, open_session, submit, write_tool
+    from tests.test_merge_queue import _tip, open_session, submit, write_tool
 
-    class Overloaded(_Colead):
-        def __init__(self, failures):
-            super().__init__()
-            self.failures = failures
+    def overloaded(model, failures):
+        """The landing's co-lead model, its reviews after the first failing ``failures`` times."""
+        approve = model.call
 
-        async def call(self, messages, **kwargs):
-            if self.diffs and self.failures:
-                self.failures -= 1
+        async def call(messages, **kwargs):
+            nonlocal failures
+            if model.diffs and failures:
+                failures -= 1
                 raise _VendorError(529, "overloaded")
-            return await super().call(messages, **kwargs)
+            return await approve(messages, **kwargs)
+
+        model.call = call
 
     stage_retries(tmp_path, monkeypatch, retries=1, wait_s=0)
     first = open_session(kit, tmp_path, "count_lines")
-    second = open_session(kit, tmp_path, "count_text", colead=Overloaded(2 if spent else 1))
+    second = open_session(kit, tmp_path, "count_text")
+    overloaded(second.colead, 2 if spent else 1)
     write_tool(first.session.worktree, "count_lines", "count_lines", where="bottom",
                comment="# The beta toolkit's published tools.\n")
     write_tool(second.session.worktree, "count_text", "count_words", where="top")
