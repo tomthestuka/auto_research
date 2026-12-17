@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 290" width="1200" height="290" role="img" aria-label="auto_research: AI research agents whose every number traces back to the data.">
+<g transform="translate(120,62)">
+  <rect width="170" height="170" rx="34" fill="#12301d" stroke="#5fd38a" stroke-width="3"/>
+  <rect x="26" y="30" width="52" height="52" rx="12" fill="#5fd38a"/>
+  <path d="M52 82 V128 H118" fill="none" stroke="#5fd38a" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 9"/>
+  <circle cx="126" cy="128" r="12" fill="none" stroke="#5fd38a" stroke-width="4"/>
+</g>
+<text x="340" y="122" font-family="-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Helvetica,Arial,sans-serif" font-size="64" font-weight="800" letter-spacing="-1.5" fill="#ececf0">auto_research</text>
+<text x="342" y="180" font-family="-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Helvetica,Arial,sans-serif" font-size="27" fill="#a0a0a8">AI research agents whose every number <tspan fill="#5fd38a" font-weight="700">traces back to the data</tspan>.</text>
+<g transform="translate(340,218)"><rect width="128" height="38" rx="9" fill="#12301d" stroke="#5fd38a" stroke-width="1.5"/><text x="64" y="25" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,&quot;Liberation Mono&quot;,monospace" font-size="15" fill="#5fd38a">evidence</text></g><g transform="translate(482,218)"><rect width="106" height="38" rx="9" fill="#1f2a3d" stroke="#8ab4f8" stroke-width="1.5"/><text x="53" y="25" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,&quot;Liberation Mono&quot;,monospace" font-size="15" fill="#8ab4f8">choice</text></g><g transform="translate(602,218)"><rect width="95" height="38" rx="9" fill="#26262b" stroke="#a0a0a8" stroke-width="1.5"/><text x="47.5" y="25" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,&quot;Liberation Mono&quot;,monospace" font-size="15" fill="#a0a0a8">fixed</text></g><g transform="translate(711,218)"><rect width="95" height="38" rx="9" fill="#3a2c10" stroke="#fbbc04" stroke-width="1.5"/><text x="47.5" y="25" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,&quot;Liberation Mono&quot;,monospace" font-size="15" fill="#fbbc04">paper</text></g>
+</svg>
