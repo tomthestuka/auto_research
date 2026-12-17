@@ -291,8 +291,14 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   launch.
 - `cli_stdin_handler(query) -> HumanResponse` — attended-terminal handler: renders the query's
   Markdown `message` to stderr with `rich` (a titled rule + `rich.markdown.Markdown`; degrades to
-  plain text on a non-tty), then reads stdin off-thread. Waits at most `response_timeout_s()` then
-  raises `TimeoutError` — an attended terminal no longer hangs the run forever.
+  plain text on a non-tty), then reads stdin off-thread. **One question at a time** (main's ruling
+  2026-12-17): the questions open at once wait for the terminal's turn (`_turn()`, an `asyncio.Lock` per
+  event loop, made lazily in the running loop, first come first served), then each is shown and a line
+  answers only the question shown; a question that ends (answered, timed out, or answered from the UI: the
+  edge cancels the terminal's call) frees the terminal for the next. Each waits at most
+  `response_timeout_s()` from when it is shown, then raises `TimeoutError` — an attended terminal no longer
+  hangs the run forever. Residual: a line typed for a question just answered from the UI answers the next
+  one shown (the read it left waiting serves that question).
   The read runs on a **daemon thread** (`_read_stdin_line`), not on `asyncio.to_thread`'s default
   executor: nothing can interrupt a thread parked in a read on stdin, and the executor's workers
   are non-daemon and joined at interpreter exit with no timeout (bpo-39812), so a timed-out prompt
@@ -429,7 +435,7 @@ protocol, §7).
   (the default cache is ~5min — far too short to govern a human deadline, and overshooting it
   only costs one cheap cold prefix re-prefill on resume).
 - `make_human_channel_check(handler, *, timeout_s=None)` — preflight ping check factory.
-- `cli_stdin_handler(query)` — attended-terminal handler.
+- `cli_stdin_handler(query)` — attended-terminal handler, one question at a time (`cli._turn()`).
 - `_read_stdin_line() -> str` — one line of stdin, read on a daemon thread so an
   unanswered prompt cannot hold the process open past the timeout.
 - `SlackHandler` / `TelegramHandler` / `WhatsAppHandler` — connector classes (see contracts above).
@@ -553,3 +559,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-17 — Module announce, Telegram (user ruling 2026-12-17): only a reply-to answers a question (no single-open fallback; `_ambiguous_notice` and `_open_count` retired); any other text is announced to the team, a caption sent without a reply too, with a notice that files go only with a reply; before the run takes messages the human is told the words reached nobody. Slack and WhatsApp keep the plain reply to a single open question.
 - 2026-12-17 — Module announce, UI socket: `POST /announce {text}` → `announce_command` (source `ui`), echoed to the run's channel in the background (`hitl.echo_error` when the echo fails).
 - 2026-12-17 — Module announce review: each put re-reads a parent's stop, the reply line's `to` naming only the units put; on Telegram a plain message before the run takes messages, with a question open, is told to reply to it; a failed announcement task is logged; an edit to an announced message gets a notice; docstrings say reply-to only.
+- 2026-12-17 — Module announce (main's ruling (d)): the terminal shows and answers one question at a time, in the order asked, each window from when it is shown; a UI answer frees it for the next (residual: a line typed for the question just answered from the UI answers the next one).

@@ -594,3 +594,46 @@ def test_the_terminal_shows_and_answers_one_question_at_a_time_in_order(monkeypa
 
     assert asyncio.run(go()) == ("first", "second")
     assert shown == [("Q1", 0), ("Q2", 1)], shown
+
+
+def test_a_terminal_question_answered_from_the_ui_hands_the_terminal_to_the_next(monkeypatch):
+    """The UI answers the question the terminal shows (production's edge cancels the terminal's call): the next
+    question is shown at once, and the line the human then types answers it (the read the first question left
+    waiting serves it, the documented residual)."""
+    import builtins
+    import threading
+
+    from auto_research.hitl import cli
+    from auto_research.hitl.edge import HumanEdge
+
+    typed = threading.Semaphore(0)
+    shown: list[str] = []
+
+    def _input(*_a, **_k):
+        typed.acquire(timeout=10)
+        return "typed"
+
+    monkeypatch.setattr(builtins, "input", _input)
+    monkeypatch.setattr(cli, "_line_read", None)
+    monkeypatch.setattr(cli, "_render", lambda query: shown.append(query.message))
+
+    async def go():
+        edge = HumanEdge(cli.cli_stdin_handler)
+        q1, q2 = HumanQuery(message="Q1", asked_by="a1"), HumanQuery(message="Q2", asked_by="reviewer")
+        one = asyncio.create_task(edge(q1))
+        await asyncio.sleep(0.05)
+        two = asyncio.create_task(edge(q2))
+        await asyncio.sleep(0.05)
+        waiting = list(shown)
+        assert edge.answer(q1.id, "from the UI") == (True, "")
+        first = await asyncio.wait_for(one, 5)
+        await asyncio.sleep(0.05)
+        handed = list(shown)
+        typed.release()
+        second = await asyncio.wait_for(two, 5)
+        return waiting, handed, first, second
+
+    waiting, handed, first, second = asyncio.run(go())
+    assert waiting == ["Q1"] and handed == ["Q1", "Q2"], (waiting, handed)
+    assert (first.answer, first.source) == ("from the UI", "ui")
+    assert (second.answer, second.source) == ("typed", "cli")
