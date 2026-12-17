@@ -1,10 +1,11 @@
 // Row A of module ui_attention (tmp_plan_module_ui_attention.md, "Two levels, two places"): the right dock is the
 // run level, always: the thread with the human, never tabbed with a unit. An open question or a report awaiting
-// a reply pins a "Needs you" card at the dock's top holding the one composer; the root node, the run's sidebar
-// entry and the document title carry it. Run dividers from the server's `run` entries; steer notices stay out of
-// the thread; the composer's chips go; "/" opens the palette; a typed `/steer` opens the agent's inspector with
-// the words placed, unsent (main's ruling 3).
-import { screen, waitFor, within } from '@testing-library/react'
+// a reply stays in the thread, marked "waiting for you", and the one message box at the dock's foot answers it
+// (module ui_dock, the user's ruling 2026-12-17: no "Needs you" card); the root node, the run's sidebar entry and
+// the document title carry it. Run dividers from the server's `run` entries; steer notices stay out of the thread;
+// the composer's chips go; "/" opens the palette; a typed `/steer` opens the agent's inspector with the words
+// placed, unsent (main's ruling 3).
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { usePalette } from '@/store/palette'
 import { conversation, message, openRun, unitNode } from '@/test/openRun'
@@ -13,10 +14,14 @@ import * as f from '@/test/fixtures'
 import { renderAt } from '@/test/render'
 import { openConnections } from '@/test/stream'
 import { viewport } from '@/test/viewport'
+import { observed, setInView } from '@/test/intersection'
+import { xtest } from '@/test/xfail'
 
 const question = f.conversation[0]
 const report = f.conversation[1]
-const needsYou = () => screen.queryByRole('region', { name: 'Needs you' })
+const plain = (text: string) => [{ type: 'plain' as const, text }]
+/** The box names whom it answers while a question or report waits: its placeholder. */
+const answering = async (placeholder: string) => waitFor(async () => expect(await message()).toHaveAttribute('placeholder', placeholder))
 const location = () => screen.getByTestId('location').textContent
 
 describe('row A — the dock and what needs you', () => {
@@ -28,48 +33,18 @@ describe('row A — the dock and what needs you', () => {
     expect(screen.queryByRole('button', { name: 'Conversation' })).not.toBeInTheDocument()
   })
 
-  test('A2 an open question pins "Needs you" with the one composer in it, focused', async () => {
-    await openRun('/runs/r-live')
-    await within(await conversation()).findByText(/now try 2-8 keV/)
-    const card = await screen.findByRole('region', { name: 'Needs you' })
-    expect(within(await conversation()).getByRole('region', { name: 'Needs you' })).toBe(card)
-    expect(card).toHaveTextContent('Which energy band should the fit use?')
-    expect(card).toHaveTextContent('reviewer')
-    expect(within(card).getByRole('textbox', { name: 'Message' })).toHaveFocus()
-    expect(screen.getAllByRole('textbox', { name: 'Message' })).toHaveLength(1)
-  })
-
-  test('A2 once nothing awaits the human the card goes; the composer sits at the dock\'s foot, still one', async () => {
+  test('A4 the launch ping is never the open entry: the box names no one and no chip leads to it (guard)', async () => {
+    // guard: passes on the card's code too (openQuery never picked the ping); kept through the card's removal
     const { conn } = await openRun('/runs/r-live')
-    await screen.findByRole('region', { name: 'Needs you' })
-    conn.send('conversation', 300, { ...question, open: false })
-    await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
-    expect(screen.getAllByRole('textbox', { name: 'Message' })).toHaveLength(1)
-    expect(within(await conversation()).getByRole('textbox', { name: 'Message' })).toBeEnabled()
-  })
-
-  test('A3 a report awaiting the human\'s reply pins the card with its version and Open link', async () => {
-    const { conn, user } = await openRun('/runs/r-live')
-    await screen.findByRole('region', { name: 'Needs you' })
-    conn.send('conversation', 300, { ...question, open: false })
-    conn.send('conversation', 301, { ...report, open: true })
-    await waitFor(() => expect(needsYou()).toHaveTextContent('Report v1'))
-    const card = needsYou()!
-    expect(within(card).getByRole('link', { name: /Open/ })).toHaveAttribute('href', expect.stringContaining('/reports/1/report.html'))
-    await user.type(within(card).getByRole('textbox', { name: 'Message' }), 'done{Enter}')
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'report-v1', text: 'done' }))
-  })
-
-  test('A4 the launch ping never pins the card (answered on the run\'s channel only)', async () => {
-    const { conn } = await openRun('/runs/r-live')
-    await screen.findByRole('region', { name: 'Needs you' })
     conn.send('conversation', 300, { ...question, open: false })
     conn.send('conversation', 301, { ...question, seq: 301, sender: 'preflight', query_id: 'ping1',
-      text: [{ type: 'plain', text: "Reply to confirm this run's human-response channel is live." }] })
+      text: plain("Reply to confirm this run's human-response channel is live.") })
     const conv = await conversation()
     await within(conv).findByText(/confirm this run's human-response channel/)
     expect(conv).toHaveTextContent(/answer it on the run's channel/)
-    await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
+    await answering('Type / for commands')
+    act(() => setInView(false))
+    expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
   })
 
   test('A5 the composer holds no Status or Stop chip; Stop lives in the top bar', async () => {
@@ -121,7 +96,7 @@ describe('row A — the dock and what needs you', () => {
   test('A7 such a text with nothing waiting is no command either: the box says nothing waits', async () => {
     const { conn, user } = await openRun('/runs/r-live')
     conn.send('conversation', 300, { ...question, open: false })
-    await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
+    await answering('Type / for commands')
     await user.type(await message(), '/foo{Enter}')
     const hint = await within(await conversation()).findByRole('status')
     expect(hint).toHaveTextContent(/Nothing is waiting for your answer/)
@@ -201,16 +176,17 @@ describe('row A — added after the code (review ui_attention_A.md)', () => {
     expect(within(again).getByRole('textbox', { name: 'Steer a1' })).toHaveValue('use 2-8 keV')
   })
 
-  test('F2 words begun for one question never answer the question that replaced it', async () => {
+  test('F2 words begun for one question never answer the question that replaced it (guard)', async () => {
+    // guard: `typedFor` predates module ui_dock; rewritten for the box at the dock's foot
     const { conn, user } = await openRun('/runs/r-live')
-    const card = await screen.findByRole('region', { name: 'Needs you' })
-    await within(card).findByText(/Which energy band/)
-    await user.type(within(card).getByRole('textbox', { name: 'Message' }), 'Use 2-8 keV.')
+    const conv = await conversation()
+    await within(conv).findByText(/Which energy band/)
+    await user.type(await message(), 'Use 2-8 keV.')
     conn.send('conversation', 300, { ...question, open: false })
-    conn.send('conversation', 301, { ...question, seq: 12, query_id: 'q2', text: [{ type: 'plain', text: 'Shall I stop the fit?' }] })
-    await waitFor(() => expect(needsYou()).toHaveTextContent('Shall I stop the fit?'))
+    conn.send('conversation', 301, { ...question, seq: 12, query_id: 'q2', text: plain('Shall I stop the fit?') })
+    await within(conv).findByText('Shall I stop the fit?')
     await user.type(await message(), '{Enter}')
-    expect(await within(await conversation()).findByRole('status')).toHaveTextContent(/new question while you typed/)
+    expect(await within(conv).findByRole('status')).toHaveTextContent(/new question while you typed/)
     expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(0)
     expect(await message()).toHaveValue('Use 2-8 keV.')
     await user.type(await message(), '{Enter}')
@@ -239,17 +215,6 @@ describe('row A — added after the code (review ui_attention_A.md)', () => {
     expect(await within(await conversation()).findByRole('status')).toHaveTextContent(/No agent named constructor/)
     expect(location()).toBe('/runs/r-live')
   })
-
-  test('F8 when the pinned question closes, the box moves to the dock\'s foot keeping its focus and words', async () => {
-    const { conn, user } = await openRun('/runs/r-live')
-    const card = await screen.findByRole('region', { name: 'Needs you' })
-    await within(card).findByText(/Which energy band/)
-    await user.type(within(card).getByRole('textbox', { name: 'Message' }), 'draft')
-    conn.send('conversation', 300, { ...question, open: false })
-    await waitFor(() => expect(needsYou()).not.toBeInTheDocument())
-    await waitFor(async () => expect(await message()).toHaveFocus())
-    expect(await message()).toHaveValue('draft')
-  })
 })
 
 describe('module ui_attention — added after the code (review ui_attention.md findings 2 and 4)', () => {
@@ -272,5 +237,116 @@ describe('module ui_attention — added after the code (review ui_attention.md f
     const conv = await conversation()
     expect(await within(conv).findByRole('separator', { name: /Run started/ })).toBeInTheDocument()
     expect(within(conv).getByText('No messages yet')).toBeInTheDocument()
+  })
+})
+
+// Module ui_dock (tmp_plan_module_ui_dock.md; the user's ruling 2026-12-17): the "Needs you" card goes. The open
+// question or report stays in the thread, marked "waiting for you"; the one message box stays at the dock's foot,
+// naming whom it answers; scrolled out of view, the open entry is one click away through a chip above the box.
+describe('row D — what waits for you stays in the thread', () => {
+  const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING
+  const asked = 'Which energy band should the fit use?'
+
+  xtest('D1 an open question stays in the thread, drawn once and marked waiting for you; nothing is pinned', async () => {
+    await openRun('/runs/r-live')
+    const conv = await conversation()
+    await within(conv).findByText(/now try 2-8 keV/)
+    expect(within(conv).getAllByText(asked)).toHaveLength(1)
+    expect(within(conv).getByText('waiting for you')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Needs you' })).not.toBeInTheDocument()
+    expect(conv).not.toHaveTextContent(/pinned above/)
+  })
+
+  xtest('D2 the one box sits at the dock\'s foot under the thread, naming whom it answers; Enter answers by the query id', async () => {
+    const { user } = await openRun('/runs/r-live')
+    const conv = await conversation()
+    const last = await within(conv).findByText(/now try 2-8 keV/)
+    await answering('Answer reviewer…')
+    const box = await message()
+    expect(screen.getAllByRole('textbox', { name: 'Message' })).toHaveLength(1)
+    expect(last.compareDocumentPosition(box) & FOLLOWS).toBeTruthy()
+    expect(within(conv).getByText(asked).compareDocumentPosition(box) & FOLLOWS).toBeTruthy()
+    expect(conv).toHaveTextContent('Enter answers reviewer')
+    await user.type(box, 'Use 2-8 keV.{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q1', text: 'Use 2-8 keV.' }))
+  })
+
+  xtest('D3 a report awaiting the reply stays in the thread with its version and its one Open link; the box answers it', async () => {
+    const { conn, user } = await openRun('/runs/r-live')
+    const conv = await conversation()
+    conn.send('conversation', 300, { ...question, open: false })
+    conn.send('conversation', 301, { ...report, open: true })
+    await within(conv).findByText('answered')
+    await within(conv).findByText('waiting for you')
+    expect(screen.queryByRole('region', { name: 'Needs you' })).not.toBeInTheDocument()
+    expect(within(conv).getByText('Report v1')).toBeInTheDocument()
+    const links = within(conv).getAllByRole('link', { name: /Open/ })
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', expect.stringContaining('/reports/1/report.html'))
+    await user.type(await message(), 'done{Enter}')
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'report-v1', text: 'done' }))
+  })
+
+  xtest('D4 the box stays the one element while questions open and close: its focus and words stay', async () => {
+    const { conn, user } = await openRun('/runs/r-live')
+    const conv = await conversation()
+    await within(conv).findByText(/now try 2-8 keV/)
+    conn.send('conversation', 300, { ...question, open: false })
+    await answering('Type / for commands')
+    const box = await message()
+    await user.type(box, 'draft')
+    conn.send('conversation', 301, { ...question, seq: 12, query_id: 'q2', text: plain('Shall I stop the fit?') })
+    await within(conv).findByText('Shall I stop the fit?')
+    await waitFor(() => expect(box).toHaveAttribute('placeholder', 'Answer reviewer…'))
+    expect(await message()).toBe(box)
+    expect(box).toHaveFocus()
+    expect(box).toHaveValue('draft')
+    conn.send('conversation', 302, { ...question, seq: 12, query_id: 'q2', open: false, text: plain('Shall I stop the fit?') })
+    await waitFor(() => expect(box).toHaveAttribute('placeholder', 'Type / for commands'))
+    expect(await message()).toBe(box)
+    expect(box).toHaveFocus()
+    expect(box).toHaveValue('draft')
+  })
+
+  xtest('D5 the open question scrolled out of view: a chip above the box names the asker and scrolls it back; in view, no chip', async () => {
+    const { user } = await openRun('/runs/r-live')
+    const conv = await conversation()
+    const question = await within(conv).findByText(asked)
+    const reply = within(conv).getByText(/now try 2-8 keV/)
+    // the observer watches the open entry, not the whole thread
+    await waitFor(() => expect(observed().filter((t) => t.contains(question) && !t.contains(reply))).toHaveLength(1))
+    expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
+    act(() => setInView(false))
+    const chip = await within(conv).findByRole('button', { name: 'reviewer asks · jump' })
+    expect(reply.compareDocumentPosition(chip) & FOLLOWS).toBeTruthy()
+    expect(chip.compareDocumentPosition(await message()) & FOLLOWS).toBeTruthy()
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+    await user.click(chip)
+    expect(scrolled.mock.contexts.some((el) => (el as Element).contains(question) && !(el as Element).contains(reply))).toBe(true)
+    act(() => setInView(true))
+    await waitFor(() => expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument())
+  })
+
+  xtest('D6 an open report scrolled out of view: the chip says it was filed; its Open link stays on its entry', async () => {
+    const { conn } = await openRun('/runs/r-live')
+    const conv = await conversation()
+    conn.send('conversation', 300, { ...question, open: false })
+    conn.send('conversation', 301, { ...report, open: true })
+    await within(conv).findByText('answered')
+    await within(conv).findByText('waiting for you')
+    await waitFor(() => expect(observed().some((t) => t.contains(within(conv).getByText('Report v1')))).toBe(true))
+    act(() => setInView(false))
+    const chip = await within(conv).findByRole('button', { name: 'reviewer filed a report · jump' })
+    expect(within(chip).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(conv).getAllByRole('link', { name: /Open/ })).toHaveLength(1)
+  })
+
+  test('D7 nothing waiting: no chip, however the thread is scrolled (guard)', async () => {
+    // guard: the card's code drew no chip at all; this keeps the chip from showing with nothing open
+    const { conn } = await openRun('/runs/r-live')
+    conn.send('conversation', 300, { ...question, open: false })
+    await answering('Type / for commands')
+    act(() => setInView(false))
+    expect(within(await conversation()).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
   })
 })

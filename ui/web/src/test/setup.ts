@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server, resetRecorded } from './server'
 import { resetStreams } from './stream'
 import { resetViewport } from './viewport'
+import { resetIntersections } from './intersection'
 import { resetLaunchedStore } from '@/store/launched'
 import { resetRunViewStore } from '@/store/runView'
 import { usePalette } from '@/store/palette'
@@ -21,6 +22,7 @@ afterEach(() => {
   resetRecorded()
   resetStreams()
   resetViewport()
+  resetIntersections()
   resetRunViewStore()
   resetLaunchedStore()
   usePalette.setState({ open: false, text: '' })

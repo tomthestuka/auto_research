@@ -1,5 +1,6 @@
 // Loaded before setup.ts (MSW's sse() needs a global EventSource at import).
 import { EventSource } from 'eventsource'
+import { IntersectionObserverStub } from './intersection'
 
 // jsdom has no EventSource; the app uses the global one (a browser's), so the polyfill stands in for it.
 globalThis.EventSource = EventSource as unknown as typeof globalThis.EventSource
@@ -34,6 +35,9 @@ Object.defineProperties(HTMLElement.prototype, {
 Element.prototype.hasPointerCapture ??= () => false
 Element.prototype.releasePointerCapture ??= () => {}
 Element.prototype.scrollIntoView ??= () => {}
+
+// jsdom has no IntersectionObserver: the stub reports only what a test says is in view (./intersection.ts).
+globalThis.IntersectionObserver = IntersectionObserverStub as unknown as typeof IntersectionObserver
 
 // jsdom has no matchMedia (shadcn's sidebar and the theme read it): no query matches unless a test sets its own.
 window.matchMedia ??= ((query: string) => ({
