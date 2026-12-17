@@ -636,6 +636,56 @@ def test_a_product_made_from_a_flagged_product_never_becomes_current(env):
     asyncio.run(go())
 
 
+
+@pytest.mark.xfail(strict=True, reason="flag_generation G2: the qualifier reads the flags of the candidate's own "
+                                       "generation and of each input's generation")
+def test_a_product_whose_failed_generations_were_stamped_becomes_current_at_the_generation_that_committed(env):
+    """Step 7: acquire gave up twice (generations 1 and 2, each stamped ``failed`` by the runtime), then a
+    third generation committed; the reconciler verifies and promotes it. Each failed generation keeps its
+    stamp."""
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            h = await w.claim(subject)
+            for receipt, generation in (("run/acquire:r46", 1), ("run/acquire:r47", 2)):
+                await w.fail(h, "the archive answered 404")
+                async with reconcile.reconciler_session(env.store, run=f"t-s7-{generation}") as conn:
+                    await catalog.stamp_flags(conn, h, ["failed"], receipt, generation)
+                assert await w.claim(subject) == h
+            obj = w.put(h, b"generation 3")
+            await w.commit(h, [obj, w.finish(h, [obj])])
+        report = await reconcile.reconcile(env.store, run="t-s7")
+        assert h in report.verified
+        assert (await _current(env, subject))["recipe_hash"] == h
+        async with await env.admin() as conn:
+            assert [await catalog.live_flags(conn, h, g) for g in (1, 2, 3)] == [{"failed"}, {"failed"}, set()]
+    asyncio.run(go())
+
+
+@pytest.mark.xfail(strict=True, reason="flag_generation G1: a stamp names its generation")
+def test_a_product_made_from_a_flagged_generation_never_becomes_current_after_its_parent_is_made_again(env):
+    """Guard (flag_generation; fails today only on the stamp's generation argument): the child's recipe input is the parent's flagged generation 1; the parent,
+    retired by a unit and made again cleanly at generation 2, does not lend the child its clean flags."""
+    from auto_research.store import retire as store_retire
+
+    async def go():
+        subject, parent_subject = _subject(), _subject()
+        async with Producer(env) as w:
+            plain, _ = await w.product(subject, b"one", n=0)
+            parent, made = await w.product(parent_subject, b"parent", n=1)
+            async with reconcile.reconciler_session(env.store, run="t-gen-parent") as conn:
+                await catalog.stamp_flags(conn, parent, ["failed"], "run/analyst_worker_0:r5", 1)
+            child, _ = await w.product(subject, b"child", n=2, inputs=[made])
+            async with reconcile.reconciler_session(env.store, run="t-gen-retire") as conn:
+                await store_retire.retire_product(env.store, parent, "frees space", conn=conn,
+                                                  unit={"run": "t-gen-retire", "instance": "reviewer"})
+            assert await w.claim(parent_subject, n=1) == parent  # made again: generation 2
+            again = w.put(parent, b"parent again")
+            await w.commit(parent, [again, w.finish(parent, [again])])
+        await reconcile.reconcile(env.store, run="t-gen-ancestor")
+        assert (await _current(env, subject))["recipe_hash"] == plain
+    asyncio.run(go())
+
 def test_two_buckets_sharing_a_subject_keep_their_own_pointers(env):
     async def go():
         subject = _subject()

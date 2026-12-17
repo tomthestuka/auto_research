@@ -61,7 +61,8 @@ MANIFEST = {
               "args_schema": {"type": "object", "required": ["subject"],
                               "properties": {"src": RECORD, "aux": RECORD, "subject": {"kind": "setting"},
                                              "fail": {"kind": "setting", "default": False},
-                                             "commit": {"kind": "setting", "default": True}}}},
+                                             "commit": {"kind": "setting", "default": True},
+                                             "give_up": {"kind": "setting", "default": False}}}},
     OPEN: {"module": "demo_utils.lib", "fn": "open_path", "description": "Open a file by path.",
            "args_schema": {"type": "object", "required": ["where"], "properties": {"where": {"kind": "path"}}}},
 }
@@ -185,8 +186,12 @@ class World:
                   "settings": {}, "inputs": inputs}
         with psycopg.connect(self.credentials.dsn(), autocommit=True) as conn:
             claim = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]
+            if args.get("give_up"):  # gives its claim up before storing anything (the archive answered 404)
+                conn.execute("SELECT catalog.fail(%s, %s)", (claim["recipe_hash"], "the archive answered 404"))
+                return {"exit_code": 1, "stdout": "", "stderr": "the archive answered 404"}
             body = f"product of {args['subject']}".encode()
-            key = f"k/{args['subject']}/{claim['recipe_hash'][:8]}/out.dat"
+            folder = claim["recipe_hash"][:8] + (f".{claim['generation']}" if claim["generation"] > 1 else "")
+            key = f"k/{args['subject']}/{folder}/out.dat"  # each production its own folder (storelib's layout)
             for r in inputs + ([args["aux"]] if args.get("aux") else []):  # `aux`: read, never a recipe input
                 self.mine.get_object(Bucket=r["bucket"], Key=r["key"], VersionId=r["version_id"])["Body"].read()
             version = self.mine.put_object(Bucket="data", Key=key, Body=body, IfNoneMatch="*")["VersionId"]
@@ -951,6 +956,127 @@ def test_a_retired_ancestors_flag_still_reaches_a_reader_through_the_recipe(worl
     world.later_run(tmp_path)
     _out, reader = world.call(READ, {"src": _record(second.writes[0])})
     assert reader.flags == ["unverified"]
+
+
+# -- a flag counts at the generation it was stamped at (module flag_generation) --------------------
+
+G2 = "flag_generation G2: a read carries only the flags of the generation that made the version it read"
+
+
+def _subject_product(world, subject: str) -> str:
+    import psycopg
+
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
+        return conn.execute("SELECT recipe_hash FROM catalog.product WHERE recipe->>'subject' = %s",
+                            (subject,)).fetchone()[0]
+
+
+@pytest.mark.xfail(strict=True, reason=G2)
+def test_s7_two_failed_generations_leave_the_third_that_committed_clean(world, tmp_path):
+    """Step 7 (2026-12-17): acquire gave up twice (the archive answered 404, nothing stored), each call
+    stamped ``failed`` through its claim; a third generation committed. A later read of it, and of a
+    product made from it, carries no flag; each failed generation keeps its own stamp."""
+    for _ in range(2):
+        _out, gave_up = world.call(PRODUCE, {"subject": "s7", "give_up": True})
+        assert gave_up.flags == ["failed"] and gave_up.writes == []
+    _out, made = world.call(PRODUCE, {"subject": "s7"})
+    assert made.flags == []
+    (obj,) = made.writes
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert reader.flags == []
+    _out, child = world.call(PRODUCE, {"subject": "s7-child", "src": _record(obj)})
+    assert child.flags == []
+    world.later_run(tmp_path, "after-child")
+    _out, child_reader = world.call(READ, {"src": _record(child.writes[0])})
+    assert child_reader.flags == []
+    recipe_hash = _product_of(world, obj.key)
+    assert [(f["action"], f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [
+        ("stamp", "failed", 1), ("stamp", "failed", 2)]
+
+
+def test_an_orphan_adopted_at_its_failed_generation_still_carries_the_flag(world, tmp_path):
+    """Guard (flag_generation): a production that stored its bytes and died before its commit is stamped
+    ``failed`` through its claim, at that generation; the reconciler adopting the orphan records it at
+    the same generation (``adopt_orphan`` checks it), so a read of the adopted bytes carries the flag."""
+    import psycopg
+
+    _out, died = world.call(PRODUCE, {"subject": "s7-orphan", "commit": False})
+    assert "failed" in died.flags
+    (obj,) = died.writes
+    recipe_hash = _subject_product(world, "s7-orphan")
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:  # the lease runs out (the clock)
+        owner = conn.execute("UPDATE catalog.product SET lease_until = clock_timestamp() - interval '1 second' "
+                             "WHERE recipe_hash = %s RETURNING owner", (recipe_hash,)).fetchone()[0]
+    body = b"product of s7-orphan"
+
+    async def adopt():
+        async with await psycopg.AsyncConnection.connect(world.reconciler.dsn(), autocommit=True) as conn:
+            return await catalog.adopt_orphan(
+                conn, recipe_hash, [{**_record(obj), "sha256": sha(body), "size": len(body)}],
+                toolkit_commit="0" * 40, env_fingerprint="fp", producer=owner, reason="an orphan", generation=1)
+
+    assert asyncio.run(adopt())["status"] == "committed"
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert "failed" in reader.flags
+
+
+def _parent_made_again(world):
+    """A parent committed by a call that then failed (``failed`` stamped at generation 1), a child made
+    from that version, the parent retired by a unit and made again cleanly at generation 2."""
+    _out, first = world.call(PRODUCE, {"subject": "s7-parent", "fail": True})
+    (parent,) = first.writes
+    _out, child = world.call(PRODUCE, {"subject": "s7-kid", "src": _record(parent)})
+    _unit_retire(world, _product_of(world, parent.key))
+    _out, again = world.call(PRODUCE, {"subject": "s7-parent"})
+    assert again.flags == []
+    return child.writes[0], again.writes[0]
+
+
+def test_a_flagged_generations_descendant_keeps_the_flag_after_the_ancestor_is_made_again(world, tmp_path):
+    """Guard (flag_generation): a child made from the parent's flagged generation carries that
+    generation's flag through its recipe input, whatever generation the parent is at now."""
+    child, _again = _parent_made_again(world)
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(child)})
+    assert "failed" in reader.flags
+
+
+@pytest.mark.xfail(strict=True, reason=G2)
+def test_a_product_made_again_after_a_flagged_generation_reads_clean(world, tmp_path):
+    """The parent's new generation was made by a clean call: a read of it carries nothing of the
+    flagged generation a unit retired."""
+    _child, again = _parent_made_again(world)
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(again)})
+    assert reader.flags == []
+
+
+@pytest.mark.xfail(strict=True, reason=G2)
+def test_a_stamp_delayed_past_the_retry_lands_on_the_generation_that_failed(world, monkeypatch, tmp_path):
+    """A failed call's stamp that cannot reach the catalog is retried after the next call; when that call
+    is the retry that committed, the delayed stamp still names the generation that failed (the call's own
+    window), so the retry's bytes read clean."""
+    from auto_research.store import records as records_module
+
+    original, calls = records_module.StoreRecords._stamp, []
+
+    def flaky(self, *args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise OSError("catalog away")
+        return original(self, *args)
+
+    monkeypatch.setattr(records_module.StoreRecords, "_stamp", flaky)
+    out, gave_up = world.call(PRODUCE, {"subject": "s7-late", "give_up": True})
+    assert "could not be stamped" in out.text
+    _out, made = world.call(PRODUCE, {"subject": "s7-late"})  # the retry commits; the pending stamp lands here
+    (obj,) = made.writes
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert reader.flags == []
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, _product_of(world, obj.key))] == [("failed", 1)]
 
 
 # -- the tool set (RT3) ----------------------------------------------------------------------------
