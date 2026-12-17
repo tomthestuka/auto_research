@@ -376,14 +376,12 @@ function SteerBox({ runId, unit, running, question, focus }: {
 }) {
   const key = draftKey(runId, unit.instance)
   const queryId = question?.query_id ?? null
-  const asked = useRef(queryId)
-  asked.current = queryId
   // words a `/steer` in the thread left for this unit: shown at once, taken from the store after the draw
   const [seeded] = useState(() => useSteerDraft.getState().drafts[key] ?? '')
   const [text, setText] = useState(seeded)
-  /** The question the box's words were begun against (null: none was open), so words typed for one question never
-   *  answer another this unit asks meanwhile. */
-  const typedFor = useRef<string | null>(seeded ? queryId : null)
+  /** The question the box's words were begun against (null: none was open, or a `/steer` placed them), so words
+   *  answer only the question they were begun for. */
+  const typedFor = useRef<string | null>(null)
   const draft = useSteerDraft((s) => s.drafts[key])
   const box = useRef<HTMLTextAreaElement>(null)
   const fresh = useRef(true)
@@ -400,7 +398,8 @@ function SteerBox({ runId, unit, running, question, focus }: {
     // is added after what the box holds, and a `/steer <agent>` with no words wipes nothing
     const drawnWith = fresh.current && words === seeded
     fresh.current = false
-    if (words && !drawnWith && !unsent.current.trim()) typedFor.current = asked.current
+    // words a `/steer` placed were begun for no question
+    if (words && !drawnWith) typedFor.current = null
     // (a box already ending with the words, as React's development double mount hands them back, keeps them once)
     if (words && !drawnWith) setText((current) => (!current.trim() ? words : current.trimEnd().endsWith(words) ? current : `${current.trimEnd()}\n${words}`))
     box.current?.focus()
@@ -419,12 +418,14 @@ function SteerBox({ runId, unit, running, question, focus }: {
     const sent = text
     const t = sent.trim()
     if (!t || !reachable || busy) return
-    if (queryId !== null && typedFor.current !== null && typedFor.current !== queryId) {
-      // the question changed under the words: kept, not sent; the next Enter answers the one now open
+    if (queryId !== null && typedFor.current !== queryId) {
+      // words begun for another question, or for none (a steer, a `/steer` draft): kept, not sent; the next Enter
+      // answers the one now open (review F3)
+      const another = typedFor.current !== null ? 'a new' : 'a'
       typedFor.current = queryId
       return setSaid({ tone: 'hint', text: report
-        ? `${unit.instance} filed a new report while you typed. Read it, then press Enter again to reply to it.`
-        : `${unit.instance} asked a new question while you typed. Read it, then press Enter again to answer it.` })
+        ? `${unit.instance} filed ${another} report while you typed. Read it, then press Enter again to reply to it.`
+        : `${unit.instance} asked ${another} question while you typed. Read it, then press Enter again to answer it.` })
     }
     setBusy(true)
     setSaid(null)

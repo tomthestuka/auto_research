@@ -408,4 +408,42 @@ describe('module announce — added after the code', () => {
     await user.type(within(panel).getByRole('textbox', { name: 'Answer reviewer' }), '2-8 keV{Enter}')
     await waitFor(() => expect(answered()[0]?.body).toEqual({ query_id: 'q1', text: '2-8 keV' }))
   })
+
+  // review F3: words begun while the agent had no question open were meant as a steer; they answer nothing until read
+  const a1asks = { ...question, seq: 40, sender: 'a1', query_id: 'qa', text: plain('Should the fit free the gain?') }
+  const steered = () => requestsTo('POST', '/api/runs/r-live/steer')
+
+  test('F3 steer words begun before the agent asked never answer its question unread: kept, then answered on the next Enter', async () => {
+    viewport(1440)
+    const { conn, user } = await openRun('/runs/r-live?unit=a1')
+    const panel = await screen.findByRole('region', { name: 'Session a1' })
+    const box = within(panel).getByRole('textbox', { name: 'Steer a1' })
+    await user.type(box, 'use 2-8 keV')
+    conn.send('conversation', 400, a1asks)
+    await waitFor(() => expect(box).toHaveAccessibleName('Answer a1'))
+    await user.type(box, '{Enter}')
+    expect(await within(panel).findByRole('status')).toHaveTextContent('a1 asked a question while you typed. Read it, then press Enter again to answer it.')
+    expect(answered()).toHaveLength(0)
+    expect(steered()).toHaveLength(0)
+    expect(box).toHaveValue('use 2-8 keV')
+    await user.type(box, '{Enter}')
+    await waitFor(() => expect(answered()[0]?.body).toEqual({ query_id: 'qa', text: 'use 2-8 keV' }))
+  })
+
+  test('F3 a /steer from the dock into an agent with a question open is begun for no question: kept, then answered on the next Enter', async () => {
+    viewport(1440)
+    const { conn, user } = await openRun('/runs/r-live')
+    conn.send('conversation', 400, a1asks)
+    await within(await conversation()).findByRole('button', { name: 'Reply to a1' })
+    await user.type(await message(), '/steer a1 use 2-8 keV{Enter}')
+    const panel = await screen.findByRole('region', { name: 'Session a1' })
+    const box = within(panel).getByRole('textbox', { name: 'Answer a1' })
+    await waitFor(() => expect(box).toHaveValue('use 2-8 keV'))
+    await user.type(box, '{Enter}')
+    expect(await within(panel).findByRole('status')).toHaveTextContent(/a1 asked a question while you typed/)
+    expect(answered()).toHaveLength(0)
+    expect(steered()).toHaveLength(0)
+    await user.type(box, '{Enter}')
+    await waitFor(() => expect(answered()[0]?.body).toEqual({ query_id: 'qa', text: 'use 2-8 keV' }))
+  })
 })
