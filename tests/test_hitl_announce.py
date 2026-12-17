@@ -187,6 +187,52 @@ def test_a_telegram_reply_to_a_question_answers_it_and_announces_nothing():
     assert all(inbox == [] for inbox in inboxes.values()), inboxes
 
 
+@pytest.mark.xfail(strict=True, reason="announce row B: a reply-to a closed question is announced to the team today")
+def test_a_telegram_reply_to_an_answered_question_reaches_its_asker_as_a_steer():
+    """Main's ruling (b), 2026-12-17: a reply-to a question already closed (here answered by an earlier reply) goes
+    to the agent that asked it as a steer, and the bot says so; no other agent is told."""
+    from auto_research.hitl.telegram import TelegramHandler
+
+    async def go():
+        control = RunControl()
+        app = FakeTelegramApp()
+        handler = TelegramHandler(app=app, chat_id="555")
+        handler.attach_commands(_context(control))
+        task, question_id = await _open_question(handler, "a1")
+        handler.on_message(_update("2-8 keV", reply_to=question_id))
+        await asyncio.wait_for(task, 5)
+        handler.on_message(_update("and report the ratio too", reply_to=question_id))
+        await _settled(handler)
+        return _kinds(control), app.bot.sent
+
+    inboxes, sent = asyncio.run(go())
+    assert inboxes["a1"] == [("steer", "and report the ratio too")], inboxes
+    assert inboxes["analyst_lead"] == inboxes["reviewer"] == [], inboxes
+    told = sent[-1]["text"]
+    assert "a1" in told and "steer" in told.lower() and "announce" not in told.lower(), sent
+
+
+@pytest.mark.xfail(strict=True, reason="announce row B: a reply-to a timed-out question is announced to the team today")
+def test_a_telegram_reply_to_a_timed_out_question_reaches_its_asker_as_a_steer():
+    from auto_research.hitl.telegram import TelegramHandler
+
+    async def go():
+        control = RunControl()
+        app = FakeTelegramApp()
+        handler = TelegramHandler(app=app, chat_id="555", timeout_s=0.05)
+        handler.attach_commands(_context(control))
+        task, question_id = await _open_question(handler, "reviewer")
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(task, 5)
+        handler.on_message(_update("use the newer response file", reply_to=question_id))
+        await _settled(handler)
+        return _kinds(control)
+
+    inboxes = asyncio.run(go())
+    assert inboxes["reviewer"] == [("steer", "use the newer response file")], inboxes
+    assert inboxes["a1"] == inboxes["analyst_lead"] == [], inboxes
+
+
 def test_a_plain_telegram_message_before_the_run_takes_messages_is_told_not_dropped():
     """No command context yet (the run is starting): the human is told the words reached nobody."""
     from auto_research.hitl.telegram import TelegramHandler
@@ -506,3 +552,45 @@ def test_a_refused_announcement_shows_the_runs_refusal_under_the_humans_words(tm
     assert [(sender, command) for sender, command, _ in said] == [("human", "announce"), ("run", "announce")], said
     assert said[0][2] == "Wrap up." and "stopped by its parent" in said[1][2], said
     assert all(not e.data.steers for e in events if e.type == "unit")
+
+
+# ── the terminal: one question at a time ───────────────────────────────────────────────────
+
+
+@pytest.mark.xfail(strict=True, reason="announce row A5: every question open on the terminal shares one stdin read today")
+def test_the_terminal_shows_and_answers_one_question_at_a_time_in_order(monkeypatch):
+    """Main's ruling (d), 2026-12-17: two questions open at once on the terminal are shown one at a time, in the
+    order asked; a typed line answers only the question shown, and the next is shown once it is answered."""
+    import builtins
+    import threading
+
+    from auto_research.hitl import cli
+
+    lines = ["first", "second"]
+    typed = threading.Semaphore(0)  # the human types one line per release
+    shown: list[tuple[str, int]] = []  # (question, lines typed when it was shown)
+    count = {"typed": 0}
+
+    def _input(*_a, **_k):
+        typed.acquire(timeout=10)
+        count["typed"] += 1
+        return lines[count["typed"] - 1]
+
+    monkeypatch.setattr(builtins, "input", _input)
+    monkeypatch.setattr(cli, "_line_read", None)  # no read another test left waiting
+    monkeypatch.setattr(cli, "_render", lambda query: shown.append((query.message, count["typed"])))
+
+    async def go():
+        one = asyncio.create_task(cli.cli_stdin_handler(HumanQuery(message="Q1", asked_by="a1")))
+        await asyncio.sleep(0.05)
+        two = asyncio.create_task(cli.cli_stdin_handler(HumanQuery(message="Q2", asked_by="reviewer")))
+        await asyncio.sleep(0.05)
+        typed.release()
+        first = await asyncio.wait_for(one, 5)
+        await asyncio.sleep(0.05)
+        typed.release()
+        second = await asyncio.wait_for(two, 5)
+        return first.answer, second.answer
+
+    assert asyncio.run(go()) == ("first", "second")
+    assert shown == [("Q1", 0), ("Q2", 1)], shown
