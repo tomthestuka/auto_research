@@ -202,6 +202,77 @@ def test_a_plain_telegram_message_before_the_run_takes_messages_is_told_not_drop
     assert len(sent) == 1 and "nobody" in sent[0]["text"].lower(), sent
 
 
+def test_a_plain_message_while_a_question_is_open_before_the_run_takes_messages_says_reply():
+    """The launch ping is asked before the run wires its commands: a plain message then answers nothing and is
+    announced to nobody; the human is told the words reached nobody and that a reply to the question answers it."""
+    from auto_research.hitl.telegram import TelegramHandler
+
+    async def go():
+        app = FakeTelegramApp()
+        handler = TelegramHandler(app=app, chat_id="555")
+        task, _ = await _open_question(handler, "preflight")
+        before = len(app.bot.sent)
+        handler.on_message(_update("ok"))
+        await _settled(handler)
+        done, _ = await asyncio.wait({task}, timeout=0.3)
+        task.cancel()
+        return not done, app.bot.sent[before:]
+
+    still_open, sent = asyncio.run(go())
+    assert still_open, "a plain message answered the open question"
+    (notice,) = [m["text"] for m in sent]
+    assert "nobody" in notice.lower() and "Reply" in notice, notice
+
+
+def test_an_edit_to_an_announced_message_is_told_it_is_not_passed_on():
+    from auto_research.hitl.telegram import TelegramHandler
+
+    async def go():
+        control = RunControl()
+        app = FakeTelegramApp()
+        handler = TelegramHandler(app=app, chat_id="555")
+        handler.attach_commands(_context(control))
+        update = _update("Use the 2-8 keV band.")
+        handler.on_message(update)
+        await _settled(handler)
+        before = len(app.bot.sent)
+        await handler.handle_edit(SimpleNamespace(edited_message=update.message, effective_chat=update.effective_chat))
+        return app.bot.sent[before:], _kinds(control)
+
+    sent, inboxes = asyncio.run(go())
+    assert [m["text"] for m in sent] == ["<i>Edits are not passed on; send a new message.</i>"], sent
+    assert all(inbox == [("announcement", "Use the 2-8 keV band.")] for inbox in inboxes.values()), inboxes
+
+
+def test_an_announcement_that_fails_in_the_connector_is_logged(caplog):
+    """An announcement whose reply cannot be posted (Telegram refusing the send) is logged by its task, never
+    silent; the team has it."""
+    import logging
+
+    from auto_research.hitl.telegram import TelegramHandler
+
+    async def refused(**kwargs):
+        raise RuntimeError("telegram is down")
+
+    control = RunControl()
+
+    async def go():
+        app = FakeTelegramApp()
+        app.bot.send_message = refused
+        handler = TelegramHandler(app=app, chat_id="555")
+        handler.attach_commands(_context(control))
+        handler.on_message(_update("Keep going."))
+        for _ in range(200):
+            if not handler._tasks:
+                return
+            await asyncio.sleep(0)
+
+    with caplog.at_level(logging.WARNING, logger="auto_research.hitl.telegram"):
+        asyncio.run(go())
+    assert any("Telegram announcement failed" in r.getMessage() for r in caplog.records), caplog.records
+    assert all(inbox == [("announcement", "Keep going.")] for inbox in _kinds(control).values())
+
+
 def test_a_file_sent_without_a_reply_announces_its_caption_and_says_files_go_with_a_reply():
     """Files are an answer's (they become receipts of the asker's reply): sent without a reply-to, the caption is
     announced and the human is told the files reach an agent only as a reply to its question."""
@@ -240,6 +311,29 @@ def test_an_announcement_skips_a_unit_a_parents_stop_ended_and_reaches_the_overs
     assert overseer == [("announcement", "Wrap up by noon.")]
 
 
+def test_a_unit_stopped_while_the_announcement_is_recorded_gets_no_put():
+    """A parent's stop can land while the ``hitl.command`` line is written: each put reads the stop again, and the
+    reply and the reply line's ``to`` name only the units put."""
+    from auto_research.hitl.commands import announce_command
+    from auto_research.monitor import RunMonitor
+
+    reads: dict[str, int] = {}
+
+    def stopped_by(key):  # a1 is live when the recipients are chosen, stopped by the time it is put
+        reads[key] = reads.get(key, 0) + 1
+        return "analyst_lead" if key == "a1" and reads[key] > 1 else None
+
+    async def go():
+        control, monitor = RunControl(), RunMonitor(chatter=10)
+        ctx = CommandContext(run_control=control, roster=lambda: list(ROSTER), monitor=monitor, stopped_by=stopped_by)
+        reply = await announce_command(ctx, "Wrap up.", source="ui")
+        return reply, _kinds(control), [e.data for e in monitor.events if e.event == "hitl.command.reply"]
+
+    reply, inboxes, (line,) = asyncio.run(go())
+    assert reply.accepted and inboxes["a1"] == [] and "a1" not in reply
+    assert line["to"] == ["analyst_lead", "reviewer"]
+
+
 def test_an_empty_announcement_is_refused_and_puts_nothing():
     from auto_research.hitl.commands import announce_command
 
@@ -271,10 +365,12 @@ def test_an_announcement_reads_as_the_humans_word_to_the_team_and_wakes_like_a_s
     """The agent reads it as the human's word to the whole team; it wakes a seat as a steer does (a kind that
     resumes a filed seat, and the event a ``wait_for_reply`` watches); a seat in a new process keeps it in its
     exchange with the human; a value box typed in it is printed as plain brackets, as in a steer."""
-    import json
-
     from auto_research.agents.history import human_exchange
-    from auto_research.run_control import WAKING_KINDS, InboxEntry
+    from auto_research.agents.react import ReadOnlyToolProvider
+    from auto_research.agents.roles import AnalystAgent
+    from auto_research.models import ModelMessage, ModelResponse, ToolCall
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import WAKING_KINDS
 
     control = RunControl()
     control.add_steer("a1", "Use ⟦2-8⟧ keV.", kind="announcement")
@@ -282,11 +378,22 @@ def test_an_announcement_reads_as_the_humans_word_to_the_team_and_wakes_like_a_s
     shown = entry.render()
     assert shown.startswith("[Announcement from the human to the whole team] Use [2-8] keV."), shown
     assert "announcement" in WAKING_KINDS and control.steer_event("a1").is_set()
-    ledger = tmp_path / "monitor.jsonl"
-    ledger.write_text(json.dumps({"actor": "a1", "event": "analyst.react.announcement",
-                                  "data": {"message": InboxEntry("human", "Use 2-8 keV.", kind="announcement").render()}})
-                      + "\n")
-    assert human_exchange(ledger, "a1") == [("from", "Use 2-8 keV.")]
+
+    class Model:  # the provider, the one thing faked: it ends the turn at once
+        async def call(self, messages, **kwargs):
+            return ModelResponse(tool_calls=[ToolCall(id="t1", name="turn_end", arguments={})])
+
+    # The seat's own loop shows it (its inbox drained at the first step) and writes the ledger's record of it.
+    monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl")
+    seat = AnalystAgent(model=Model(), prompt="w", monitor=monitor)
+    seat.agent_key, seat.run_control = "a1", control
+    asyncio.run(seat._react_loop(
+        seed_messages=[ModelMessage(role="user", content="TASK")],
+        tools=ReadOnlyToolProvider(roots=[tmp_path], include_text_search=False, include_open_paper=False,
+                                   turn_end_validator=lambda: []),
+        action="analyze", cap=3, terminal_tools=frozenset({"turn_end"})))
+    assert control.peek_inbox("a1") == []
+    assert human_exchange(monitor.jsonl_path, "a1") == [("from", "Use [2-8] keV.")]
 
 
 # ── the UI socket ──────────────────────────────────────────────────────────────────────────

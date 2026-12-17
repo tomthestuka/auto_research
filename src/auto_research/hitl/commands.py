@@ -189,12 +189,12 @@ async def dispatch_command(
     return await _replied(ctx, name, reply, accepted)
 
 
-async def _replied(ctx: CommandContext, name: str, reply: str, accepted: bool) -> CommandReply:
-    """Record a command's outcome (``hitl.command.reply``) and return its reply."""
+async def _replied(ctx: CommandContext, name: str, reply: str, accepted: bool, **extra: Any) -> CommandReply:
+    """Record a command's outcome (``hitl.command.reply``, with ``extra`` fields) and return its reply."""
     await _record_command(
         ctx, "hitl.command.reply", level=3,
         summary=f"/{name or 'help'} {'accepted' if accepted else 'rejected'}",
-        data={"command": name, "accepted": accepted, "reply": reply},
+        data={"command": name, "accepted": accepted, "reply": reply, **extra},
     )
     return CommandReply(reply, getattr(reply, "buttons", ()), accepted=accepted)
 
@@ -215,8 +215,9 @@ async def announce_command(ctx: CommandContext, text: str, *, source: str | None
     link's coder or co-lead (the roster holds neither). One id for the announcement; per recipient
     one ``inbox.put`` of kind ``announcement`` with id ``announce/<id>/<instance>``, delivered like a
     steer (at the unit's next step). Recorded ``hitl.command {command: announce, text, source,
-    announcement, to}`` before the puts, then ``hitl.command.reply``. Refused, putting nothing: an
-    empty text, or no live recipient."""
+    announcement, to}`` before the puts, then ``hitl.command.reply {…, to}``, whose ``to`` and reply name
+    only the units put: a unit a parent's stop ended while the first line was written is left out
+    (each put re-reads the stop). Refused, putting nothing: an empty text, or no live recipient."""
     text = (text or "").strip()
     recipients = [key for _, _, key, _ in _roster_rows(ctx) if _stopped(ctx, key) is None]
     overseer = _overseer(ctx)
@@ -228,15 +229,19 @@ async def announce_command(ctx: CommandContext, text: str, *, source: str | None
                           data={"command": "announce", "text": text, "source": source,
                                 "announcement": announcement, "to": recipients if text else []})
     if not text:
-        return await _replied(ctx, "announce", f"{_REJECTED}Nothing to announce: the text is empty.", False)
-    if not recipients:
-        return await _replied(ctx, "announce", f"{_REJECTED}Every role was stopped by its parent: nothing "
-                              "runs to read an announcement.", False)
+        return await _replied(ctx, "announce", f"{_REJECTED}Nothing to announce: the text is empty.", False,
+                               to=[])
+    put = []
     for key in recipients:
-        ctx.run_control.add_steer(key, text, kind=ANNOUNCEMENT, msg_id=f"{ANNOUNCE_PREFIX}{announcement}/{key}")
-    names = ", ".join(f"`{key}`" for key in recipients)
-    return await _replied(ctx, "announce", f"📣 Announced to the team: {len(recipients)} agent(s) ({names}) "
-                          "read it at their next step.", True)
+        if _stopped(ctx, key) is None:  # a stop may have landed while the line above was written
+            ctx.run_control.add_steer(key, text, kind=ANNOUNCEMENT, msg_id=f"{ANNOUNCE_PREFIX}{announcement}/{key}")
+            put.append(key)
+    if not put:
+        return await _replied(ctx, "announce", f"{_REJECTED}Every role was stopped by its parent: nothing "
+                              "runs to read an announcement.", False, to=[])
+    names = ", ".join(f"`{key}`" for key in put)
+    return await _replied(ctx, "announce", f"📣 Announced to the team: {len(put)} agent(s) ({names}) "
+                          "read it at their next step.", True, to=put)
 
 
 def _overseer(ctx: CommandContext) -> str | None:

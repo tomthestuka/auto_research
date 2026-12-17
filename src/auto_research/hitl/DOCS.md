@@ -212,8 +212,9 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   (`commands.ANNOUNCE_PREFIX`), delivered and woken like a steer (`run_control.ANNOUNCEMENT` is in
   `WAKING_KINDS`), the agent reading `[Announcement from the human to the whole team] <text>`. Recorded
   `hitl.command {command: "announce", text, source, announcement, to}` before the puts, then
-  `hitl.command.reply {command: "announce", reply, accepted}`; refused, putting nothing: an empty text, or no
-  live recipient ("Every role was stopped by its parent"). `/steer all` delegates to it (its lines are the
+  `hitl.command.reply {command: "announce", reply, accepted, to}`, whose `to` and reply name only the units
+  put (each put reads the stop again, so a unit a parent stopped while the first line was written is left
+  out); refused, putting nothing: an empty text, or no live recipient ("Every role was stopped by its parent"). `/steer all` delegates to it (its lines are the
   announcement's, `source` as `dispatch_command` got it); the run's counters read an accepted one as one
   human → unit message.
 - **`ui.py`** — the run's UI socket (step 6b, master plan contract A; row U): `RunSocket(run_id, *, monitor,
@@ -320,9 +321,12 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   (future parallel analysts). **Only an explicit reply answers** (user ruling 2026-12-17): `_route` returns the
   open question a reply-to names (any chunk of it), else nothing; any other text (a plain message, or a reply
   to a message that is no open question) is the human's announcement to the whole team (`_announce`, in a task
-  of its own kept in `_tasks`, which `aclose` cancels: `commands.announce_command(ctx, text,
-  source="telegram")`, its reply posted); before the run wired its command context the human is told the
-  message reached nobody and to send it again shortly. **Sending** (`_send_md`):
+  of its own kept in `_tasks`, which `aclose` cancels and whose failure is logged, `_announce_done`:
+  `commands.announce_command(ctx, text, source="telegram")`, its reply posted; an edit to an announced
+  message, `_announced`, last 200 ids, gets "Edits are not passed on; send a new message."); before the run
+  wired its command context the human is told the message reached nobody: with a question open (the launch
+  ping is asked then), that a reply to the question answers it (long-press it, then Reply); else to send it
+  again shortly. **Sending** (`_send_md`):
   the query (`_query_markdown`: header, body, hint) goes as a Bot API 10.1 **rich message**
   (`_send_rich` → `bot.do_api_request("sendRichMessage", rich_message={"markdown": …})`, since
   python-telegram-bot 22.8 does not wrap it), which renders headings, GFM tables, `$…$`/`$$…$$` math and
@@ -548,3 +552,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-17 — Module announce (user ruling 2026-12-17): `announce_command`, one announcement to every live team unit and the overseer (kind `announcement`, one put each under one id, `hitl.command` `announce`); `/steer all` delegates to it; `CommandContext.overseer`.
 - 2026-12-17 — Module announce, Telegram (user ruling 2026-12-17): only a reply-to answers a question (no single-open fallback; `_ambiguous_notice` and `_open_count` retired); any other text is announced to the team, a caption sent without a reply too, with a notice that files go only with a reply; before the run takes messages the human is told the words reached nobody. Slack and WhatsApp keep the plain reply to a single open question.
 - 2026-12-17 — Module announce, UI socket: `POST /announce {text}` → `announce_command` (source `ui`), echoed to the run's channel in the background (`hitl.echo_error` when the echo fails).
+- 2026-12-17 — Module announce review: each put re-reads a parent's stop, the reply line's `to` naming only the units put; on Telegram a plain message before the run takes messages, with a question open, is told to reply to it; a failed announcement task is logged; an edit to an announced message gets a notice; docstrings say reply-to only.
