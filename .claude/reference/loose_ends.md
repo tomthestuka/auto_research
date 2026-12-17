@@ -525,3 +525,8 @@ the real gateway pass; trigger not identified, no fix without a reproduction. Fl
 ("processes outlived the cancelled teardown"; failed 3 of 3 alone on main on 2026-12-17 while another module's
 suite ran; to diagnose). Test harness: `tests/test_store_catalog.py`'s Postgres fixture errors (`initdb` not found)
 instead of skipping when the conda env's `bin` is not on PATH.
+
+**Found in S7 (2026-12-17), open:**
+- **A review-stage failure retries across two edges.** When a co-lead review ends without a verdict on infrastructure (S7 link 3, reviews 1–4: the shell start bug), the lead is told to call `submit_for_review` again. That re-runs the whole CI gate (~5 min each) on a submission that had already passed, costs a lead turn, and from the infra-refund cap on costs a submission. The stage that failed should retry within itself on the same submission, bounded, keeping the gate result; the lead should hear only a verdict, or the failure once the retries are spent. Plan with the user (stage model first) before building.
+- **A human's words wait behind a holder's blocking call.** `submit_for_review` holds the holder for the gate plus the review (~10 min in S7). Steers (03:10, 03:13) and the human's answer to the holder's own question (03:21) were delivered only when the call returned. The edge from the human into a busy holder has no path during that call.
+- **The heartbeat's quiet-ledger alert fires during a gate run.** `scripts/trial_heartbeat.py` alerts when the ledger is silent for one interval, while a gate's pytest writes nothing for over 5 min. It should read the backend's liveness (its pid) before alerting. Its first argument is the ledger folder, and `scripts/DOCS.md` says otherwise.
