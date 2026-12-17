@@ -294,6 +294,17 @@ provider-decorrelated co-lead review, and **commits on gate-pass ∧ review-pass
 self-approves. The gate is a wall the holder satisfies only by messaging the coder; the review is
 debatable (`respond_to_review`). Both drive the same `AuthoringSession` primitives as
 `merge_flow.propose_and_pr`, bounded by the link's submission cap and `react_loop_absolute_cap`.
+**Each stage retries its own infrastructure failure** (user ruling 2026-12-17; `tool_author_stage_retries`):
+`_submit_now` runs the gate through `AuthoringSession.gate_stage` (the CI pipeline again on the same tree while it
+could not judge the change for a passing cause) and, in a chain, the review through `review_stage` (a fresh co-lead
+review turn over the same tree and CI report while the co-lead fails for a passing cause); with no chain
+(`drive_authoring`, the benchmarks) the review is `run_review_step`, a failure raised at once. `_respond_now` runs
+the reconsideration through `review_stage(last_gate, lead_rebuttal=...)` (the same rebuttal and prior verdict on
+each attempt) and a persuaded co-lead's re-gate through `gate_stage`. The submission (`submits_used`) or debate turn
+(`debates_used`) is counted once per call, never by a retry; a stage whose retries are spent, or whose failure is
+likely to recur, is one counted error result naming the stage and its cause (`_gate_infrastructure_failure`,
+`_colead_failure`; a spent one names its attempts), nothing committed. A stop's cancel during a gate stage leaves the
+submission uncharged.
 
 **The holder waits on its coder; it does not poll (`wait_for_reply`, 2026-09-24; renamed from
 `wait_coder` by E12).** The coder runs beside the holder: a text to `coder` returns at once, **queueing** a
@@ -675,8 +686,10 @@ Role wrappers:
 - `VerdictUnfiled(*, agent, cause, provider="", stop=None)` — a `ModelCallFailed` (action
   `review_tool`): the co-lead's review ended unfiled; `cause` the `ReactBudgetExhausted` or the
   unfiled end, `stop` the last model turn's stop class, `reason` the cause in plain words.
-  `react._colead_failure` answers the holder's call with it: a `transient` stop (a vendor ending the
-  response early) is refunded within `tool_author_colead_refunds` (`orchestration.yaml`, default 3; the infrastructure failure of the CI pipeline likewise within `tool_author_infra_refunds`), any other is counted.
+  `sandbox.review.review_failure` classifies it: a `transient` stop (a vendor ending the response early) or an
+  `infrastructure` one (its shell or CI store did not start) is a passing failure the review stage retries with a
+  fresh review turn (`AuthoringSession.review_stage`, `tool_author_stage_retries`); any other is counted at once;
+  `react._colead_failure` words what reaches the holder.
 - All wrappers accept an injected `model`; otherwise they resolve their role
   from `config/models.yaml` and use the first configured group member unless
   `model_name` is supplied.
@@ -1238,3 +1251,4 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-16 — Module colead_shell, row CS3: the refunds `react._colead_failure` and `react._gate_infrastructure_failure` grant are the settings `tool_author_colead_refunds` and `tool_author_infra_refunds`, read at the call; the constants `COLEAD_REFUNDS`, `INFRA_REFUNDS` are gone.
 - 2026-12-16 — Module colead_shell, review of ST2: `execute_coder_message` answers a halted session's `not_run` as not run; `drive_authoring` halts a session registered after the stop.
 - 2026-12-16 — Module colead_shell, stop join fix: `submit_for_review` gives its submission back when the run's stop ends its gate (`CancelledError` from `run_gate_step`), so a submission in flight is not charged; `drive_authoring` halts a late-registered session with the run's control.
+- 2026-12-17 — Module stage_retry, row SR1: `_submit_now` and `_respond_now` run the gate and review through `AuthoringSession.gate_stage` / `review_stage` (each stage retries its passing infrastructure failure in place, user ruling 2026-12-17); the refunds are gone; `_colead_failure(exc, chain)` and `_gate_infrastructure_failure(gate, *, persuaded=False)` word a spent or recurring failure, counted; the classification moved to `sandbox.review.review_failure`.
