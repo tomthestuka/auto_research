@@ -411,3 +411,8 @@ periods, one clause per ruling; detail in git history.
   reaches its asker as a steer; a panel with its agent's question open answers; `/steer all` is the announcement; the
   terminal shows one question at a time (residual: a line typed for a question just answered from the UI answers the
   next). Supersedes ui_dock F1.
+- 2026-12-17 — Module flag_generation merged (S7's failed flag outliving its retry): catalog v4, a flag, an object
+  row and a retired row record their generation; reads, promotion and the pointer rules read it; a clear covers every
+  generation up to it (main's rulings A1, B1); a claim does not outlive the call that opened it, given up at each
+  call's open and close (main's F1 ruling, row G3); the live catalog upgrades at the next store start (dry run on a
+  copy: S7's products clean at generation 3, the human's clears kept).

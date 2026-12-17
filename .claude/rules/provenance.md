@@ -62,8 +62,11 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 - **Store objects** (step 0b): (store, bucket, key, version_id) + our SHA-256, minted from the store's records (version
   listing before and after the call, the gateway log by the unit's keys); a `record` without a version is pinned to the
   latest before the call (no unpinned read); a read of an in-run write links it as parent; a call's flags (`failed`,
-  `undeclared_write`, `unverified`, `synthetic`) are stamped on its product and derived through recipe ancestry in any
-  later run; only `ar_human` clears one.
+  `undeclared_write`, `unverified`, `synthetic`) are stamped on the production (product and generation) the call made;
+  a later read carries those live at the generation that recorded the version it read and, through recipe ancestry,
+  at the generations of its inputs' versions; a claim does not outlive the call that opened it (the unit's login gives
+  up any claim it still holds at each call's open and close); only `ar_human` clears one, on every generation up to
+  the clear.
 - **One receipt store per run** (`ReceiptStore.for_run`), append-only, replayed on resume, beside the ledger and out of
   every role's reach, so no role re-mints another's evidence.
 - **One citing syntax, one formal grammar** (rulings 2026-11-03, 2026-11-28): `provenance/citation.lark` (the `lark`
