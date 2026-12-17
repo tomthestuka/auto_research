@@ -2651,8 +2651,8 @@ class AuthoringSession:
             # sent. A lazily scheduled task would run after a drive wake-up already queued on the loop
             # (the coder's reply just arrived), whose cancel ends the turn on our side and so leaves the
             # interrupt nothing to read.
-            self._interrupting = asyncio.Task(self._interrupt_coder(), loop=asyncio.get_running_loop(),
-                                              eager_start=True)
+            loop = asyncio.get_running_loop()  # bound first: no loop, no coroutine left unawaited
+            self._interrupting = asyncio.Task(self._interrupt_coder(), loop=loop, eager_start=True)
             task = getattr(self, "_drive_task", None)
             if task is not None and not task.done():
                 task.cancel()

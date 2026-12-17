@@ -165,7 +165,10 @@ class CodingPipeline(ABC):
     async def interrupt(self) -> None:
         """End the turn in flight inside the program, so it makes no further model request (the run's
         stop, ``AuthoringSession.halt``); nothing when no turn is in flight or the program offers no
-        interrupt (this default). The program stays up: :meth:`stop` disposes of it. A failure raises."""
+        interrupt (this default). The program stays up: :meth:`stop` disposes of it. A failure raises.
+        An implementation reads the turn in flight before its first await: the caller
+        (``AuthoringSession.halt``) starts it eagerly, so that read runs inside ``halt``, before the
+        drive's cancel can clear the turn."""
 
     @abstractmethod
     async def stop(self) -> None:
