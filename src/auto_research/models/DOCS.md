@@ -886,3 +886,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-05 — Row AUTH review fixes: an unrelieved login refusal is account-wide (R6); a failed launch refresh warns beside a key, refuses alone (R7, `$CODEX_BIN` stand-in test); the coder blocks the login (R8); `retire_codex_copy`, `release_login`, `Credential.env` out of the repr (#8, #9, #17, #18).
 - 2026-12-05 — Row ON: `overseer` described as every run's seat (no switch), called at the first spawn.
 - 2026-12-08 — The live context-editing cell retired (the path is off by ruling B12); its mentions here and in `env.py` say so.
+- 2026-12-17 — Module test_health, review fixes R1: google-genai 3.6.1's six new `Part` fields and the `MEDIA_PROCESSING` hosted tool type are recorded in the Part census (none is a call or its result); the Google adapter's `_has_unresolved_server_tool` docstring names agentic video's media processing among Gemini's hosted tools.
