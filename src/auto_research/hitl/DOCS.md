@@ -170,8 +170,8 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   live team/role/model roster), `/status [q]` (the `status_monitor` reporter *investigates* the
   run's ledger through `MonitorToolProvider` and answers — no fallback digest), `/steer <id> <msg>`
   (queue a message for a role's next step — addressed by its **roster id**, the number `/help`
-  prints; `all` broadcasts to every live role; a role a parent's stop ended is refused, naming who stopped
-  it, `CommandContext.stopped_by`, row S5), `/stop` (interrupt the run now — see `graph/DOCS.md`). **Acks (ruling
+  prints; `/steer all <msg>` is the announcement, below; a role a parent's stop ended is refused, naming who
+  stopped it, `CommandContext.stopped_by`, row S5), `/stop` (interrupt the run now — see `graph/DOCS.md`). **Acks (ruling
   D8):** `dispatch_command(text, ctx, *, ack=None)` sends `STOP_ACK` ("/stop received, cleaning
   up…") or `STATUS_ACK` ("/status received, monitor agent investigating…") through the connector's
   `ack` before the work starts; `/stop` then returns an empty reply (its outcome is the landing
@@ -195,12 +195,27 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   listening); CLI/WhatsApp have no background listener so commands don't fit cleanly there (§13).
   **One steer path** (row U): `steer_unit(ctx, key, text) -> (reply, accepted)` queues a steer for a unit by
   its instance name (refused, nothing queued: a name the roster lacks, an empty text, a unit a parent's stop
-  ended); `/steer <id>` resolves the roster id and calls it, `/steer all` calls it per live unit, and the
+  ended); `/steer <id>` resolves the roster id and calls it, and the
   run's UI socket calls it by name through `steer_command(ctx, to, text, *, source)`, which records the
   same `hitl.command` / `hitl.command.reply` lines `dispatch_command` does. `dispatch_command(…, source=None)`
   records `source` on every `hitl.command` line (the socket passes `"ui"`; the connectors leave it None)
   and `to` (the instance the id names, `all`, or the target as typed) on a `/steer`; its reply is a
   `CommandReply` whose `accepted` says whether the command took effect.
+  **The announcement** (user ruling 2026-12-17): only an explicit reply answers a question (a Telegram
+  reply-to; in the UI the asker's panel) and a steer typed in an agent's panel stays that agent's; anything
+  else the human says (the UI's dock box, a plain Telegram message, `/steer all <text>`) is one announcement
+  through `announce_command(ctx, text, *, source=None) -> CommandReply`. Recipients: the roster's units a
+  parent's stop did not end, then the run's overseer (`CommandContext.overseer`, `() -> instance | None`,
+  wired by `graph.runtime.command_context` from the spawn registry), in order, each once; never a coding
+  link's coder or co-lead (the roster holds neither). One id (`uuid4().hex[:12]`); per recipient
+  `run_control.add_steer(key, text, kind="announcement", msg_id="announce/<id>/<key>")`
+  (`commands.ANNOUNCE_PREFIX`), delivered and woken like a steer (`run_control.ANNOUNCEMENT` is in
+  `WAKING_KINDS`), the agent reading `[Announcement from the human to the whole team] <text>`. Recorded
+  `hitl.command {command: "announce", text, source, announcement, to}` before the puts, then
+  `hitl.command.reply {command: "announce", reply, accepted}`; refused, putting nothing: an empty text, or no
+  live recipient ("Every role was stopped by its parent"). `/steer all` delegates to it (its lines are the
+  announcement's, `source` as `dispatch_command` got it); the run's counters read an accepted one as one
+  human → unit message.
 - **`ui.py`** — the run's UI socket (step 6b, master plan contract A; row U): `RunSocket(run_id, *, monitor,
   edge=None)`, HTTP over a Unix socket at `<ledger_dir>/ui.sock` (`run_access.socket_path`): a starlette app
   served by a `uvicorn.Server` subclass whose `capture_signals` installs nothing (the run's own SIGINT and
@@ -418,6 +433,8 @@ protocol, §7).
 - `SeatRouter.restart(key)` — a resumed run's start for one seat (step 5 R2h; above).
 - `steer_unit(ctx, key, text) -> (str, bool)`, `steer_command(ctx, to, text, *, source=None) -> CommandReply`,
   `CommandReply.accepted` — the one steer path and its recorded form (row U; above).
+- `announce_command(ctx, text, *, source=None) -> CommandReply`, `ANNOUNCE_PREFIX` (`"announce/"`),
+  `CommandContext.overseer` — the human's announcement to the whole team (above).
 - `RunSocket`, `UiSocketError`, `SOURCE` (`"ui"`) — the run's UI socket (`ui.py`, above).
 - `TelegramHandler.handle_media(update)` — answer an open question with a photo/document/album.
 - `TelegramHandler.notify(text)` — post Markdown as a read-only notice (`disable_notification`, rich
@@ -516,3 +533,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-08 — Row LV6b-P review 2 (module ui_e2e): `tell_unanswered` skips a launch ping (no unit; the resume's own ping closes it); the not-applicable check is run after a failed check too.
 - 2026-12-08 — Row LV6b-P2 (module ui_e2e; main's ruling on review 2 #2): a killed launch's ping is closed in one place, `close_killed_pings`, at the start of every launch and resume before the preflight, whatever the channel (the check no longer closes it).
 - 2026-12-08 — Module ui_e2e row LV6b (the live cell): the stale line "a UI-only edge is pinged, the UI answering" corrected to the ruled rule (no ping on `ui` alone); the live cell `tests/test_live_blue_ui.py` drives the launch-ping rules end to end on real models.
+- 2026-12-17 — Module announce (user ruling 2026-12-17): `announce_command`, one announcement to every live team unit and the overseer (kind `announcement`, one put each under one id, `hitl.command` `announce`); `/steer all` delegates to it; `CommandContext.overseer`.

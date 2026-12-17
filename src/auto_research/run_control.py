@@ -78,13 +78,18 @@ class UserInterruptionError(RuntimeError):
         )
 
 
-#: Inbox kinds a seat is resumed to read (D5): a seat's message, the human's reply, a human steer,
+#: The inbox kind of the human's announcement to the whole team (user ruling 2026-12-17,
+#: ``hitl.commands.announce_command``): one put per live unit, delivered and woken like a steer.
+ANNOUNCEMENT = "announcement"
+
+#: Inbox kinds a seat is resumed to read (D5): a seat's message, the human's reply, a human steer or
+#: announcement,
 #: a child unit's filed report or recorded failure (``report``, step 5, put only by the runtime's spawn
 #: registry, ``units.spawn``), the answer to a job the seat asked (``answer``, row RC2, put only by the
 #: same registry), an alert (``alert``: a runtime notice that wakes, row 6a A: a child refused a spawn or
 #: re-brief by its restart intensity, put only by the same registry). A notice waits for the seat's next
 #: turn; a coder's text belongs to the authoring turn.
-WAKING_KINDS = frozenset({"message", "reply", "steer", "report", "answer", "alert"})
+WAKING_KINDS = frozenset({"message", "reply", "steer", ANNOUNCEMENT, "report", "answer", "alert"})
 
 #: The inbox's ledger events (step 5 R2c; design R1 §1, the channel's row), team ``channel``, actor
 #: the recipient: every text put in an inbox (``{to, msg_id, from, kind, text, handles, noted}``, with
@@ -132,7 +137,8 @@ class InboxEntry:
         # The agent runtime session holding it (an opaque id its driver stamps): the pointer holds
         # only there; the driver makes it a full text again when that session closes.
         self.conversation: str | None = None
-        # "steer" (a human /steer), "reply" (the human answering a seat's message), "message"
+        # "steer" (a human /steer), "announcement" (the human's word to the whole team, one put per
+        # unit), "reply" (the human answering a seat's message), "message"
         # (a seat's text), "notice" (the runtime: a resumed seat ended its turn, a reply timed out),
         # "report" (a child unit's filed report or recorded failure; its handles are the receipts the
         # report cites, which its parent may cite once shown it), "brief" (a brief a child unit filed
@@ -149,7 +155,7 @@ class InboxEntry:
     def render(self) -> str:
         """The user turn the recipient reads: who sent it, the text, where an answer goes, and the
         receipts the text names (any seat may open any receipt, so the list grants nothing). A text
-        someone wrote (a message, a reply, a steer, a brief) prints each ⟦ or ⟧ as [ or ], so only the
+        someone wrote (a message, a reply, a steer, an announcement, a brief) prints each ⟦ or ⟧ as [ or ], so only the
         runtime draws a value's box (main's call F2, 2026-11-28); a child's report and an answer
         carry the boxes the runtime drew (``bindings.print_segments`` of their segments)."""
         if self.kind not in ("report", "answer", "notice", "alert"):
@@ -207,6 +213,11 @@ class InboxEntry:
             return (
                 f"[Human steer] {text}{named}\n\n(From the human: act on it in your work, and "
                 'answer with message(to="human") when it asks you a question.)'
+            )
+        if self.kind == ANNOUNCEMENT:
+            return (
+                f"[Announcement from the human to the whole team] {text}{named}\n\n(From the human to "
+                "every agent of the team at once: act on what concerns your own work.)"
             )
         head = "[Reply from the human]" if self.kind == "reply" else f"[Message from {self.sender}]"
         return (
@@ -424,8 +435,9 @@ class RunControl:
         ``message``, a human reply and runtime notices through the same call, so every text a seat
         receives reaches it at the one drain that knows when an injected turn is legal.
 
-        ``/steer all`` is expanded to per-key adds by the command handler (which knows the
-        roster), so there is no shared "all" bucket to race — each role owns its own inbox.
+        An announcement (``/steer all``, the UI's dock box, a plain Telegram message) is expanded to
+        per-key adds of kind ``announcement`` by the command handler (which knows the roster), so there
+        is no shared "all" bucket to race — each role owns its own inbox.
         """
         entry = InboxEntry(sender, message, handles=handles, kind=kind,
                            in_conversation=in_conversation, noted=noted, msg_id=msg_id or uuid4().hex,
@@ -728,5 +740,5 @@ def inbox_state(rows: Iterable[Mapping[str, Any]]) -> InboxState:
 
 __all__ = [
     "INBOX_CLEARED", "INBOX_PUT", "INBOX_SHOWN", "InboxEntry", "InboxState", "RunControl", "STOP_SENTINEL",
-    "UserInterruptionError", "WAKING_KINDS", "inbox_state",
+    "UserInterruptionError", "WAKING_KINDS", "ANNOUNCEMENT", "inbox_state",
 ]

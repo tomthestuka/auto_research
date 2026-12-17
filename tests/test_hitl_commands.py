@@ -111,11 +111,26 @@ def test_help_numbers_the_roster():
     assert "/steer <id> <message>" in out
 
 
-def test_steer_all_broadcasts_to_every_role():
-    ctx = _ctx()
-    _run(dispatch_command("/steer all wrap up soon", ctx))
+def test_steer_all_is_one_announcement_to_every_role(tmp_path):
+    """User ruling 2026-12-17: ``/steer all`` is the announcement, one ``hitl.command`` line (``announce``)
+    and one put of kind ``announcement`` per role, all under one announcement id; the run's counters read
+    it as one message from the human to the team."""
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.metrics import ledger_metrics
+
+    monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl")
+    ctx = CommandContext(run_control=RunControl(), roster=_roster, monitor=monitor)
+    reply = _run(dispatch_command("/steer all wrap up soon", ctx, source="telegram"))
+    assert reply.accepted and "announce" in reply.lower()
+    ids = set()
     for _, key, _, _ in _roster():
-        assert ctx.run_control.drain_steer(key) == ["wrap up soon"]
+        (entry,) = ctx.run_control.peek_inbox(key)
+        assert (entry.kind, entry.text) == ("announcement", "wrap up soon")
+        ids.add(entry.msg_id.rsplit("/", 1)[0])
+    (command,) = [e.data for e in monitor.events if e.event == "hitl.command"]
+    assert (command["command"], command["source"]) == ("announce", "telegram")
+    assert ids == {f"announce/{command['announcement']}"}
+    assert ledger_metrics(monitor.jsonl_path)["messages"] == {"human->unit": 1}
 
 
 def test_steer_usage_error_on_missing_message():
@@ -462,3 +477,21 @@ def test_telegram_stop_never_waits_behind_a_slow_status():
     assert stopped
     assert any(STATUS_ACK in t for t in before) and any(STOP_ACK in t for t in before)
     assert any("the monitor's answer" in t for t in after)
+
+
+def test_an_announcement_is_shown_and_compacted_as_the_humans_words():
+    """The seat's inbox shows an announcement under its own ledger summary, and the compaction keeps it
+    as the human's words (``classify`` ``human``; ``speaker`` the human and the text), as a steer."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.compaction import classify, speaker
+    from auto_research.guard.channel import Inbox
+
+    ctx = _ctx()
+    _run(dispatch_command("/steer all Use the 2-8 keV band.", ctx))
+    seat = SimpleNamespace(role="analyst", agent_key="reviewer", run_control=ctx.run_control)
+    (shown,) = _run(Inbox(seat, None).inject(None, boundary=True))
+    assert shown.summary == "analyst received a human announcement"
+    message = SimpleNamespace(content=shown.text)
+    assert classify(message) == "human"
+    assert speaker(message) == ("human", "Use the 2-8 keV band.")

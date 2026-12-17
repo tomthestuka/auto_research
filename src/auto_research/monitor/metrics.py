@@ -217,7 +217,8 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             message(HUMAN, _kind(actor))
         elif event == "coder.ask_human":
             message(CODER, HUMAN)
-        elif event == "hitl.command.reply" and data.get("command") == "steer" and data.get("accepted"):
+        elif (event == "hitl.command.reply" and data.get("command") in ("steer", "announce")
+              and data.get("accepted")):
             message(HUMAN, UNIT)
         elif event == "coder.ask_lead":
             message(CODER, UNIT)
