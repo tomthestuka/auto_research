@@ -329,7 +329,7 @@ class RunView:
             call, index = self._filed_by(actor or holder, group, brief)
             self._links[key] = {"group": group, "holder": holder, "number": number, "tag": None, "tool": None,
                                 "toolkit": _text(data.get("toolkit")), "coder": _text(data.get("coder")),
-                                "status": "coding", "submissions": [], "commit": None, "call": call,
+                                "runtime": None, "status": "coding", "submissions": [], "commit": None, "call": call,
                                 "brief_index": index, "last_seq": None, "restoring": False}
             self._coleads[colead_of(holder, number)] = key
             return [("link", key), ("unit", colead_of(holder, number))]
@@ -344,6 +344,7 @@ class RunView:
         elif event == "coder.session_start":
             link["tag"] = data["link"] if type(data.get("link")) is int else link["tag"]
             link["tool"] = _text(data.get("tool")) or link["tool"]
+            link["runtime"] = _text(data.get("runtime")) or link["runtime"]
             if status != "committed":  # a link a stop ended is restored by a new session of the same link
                 link["status"] = "coding"
         elif event == LINK_REOPEN:
@@ -565,7 +566,8 @@ class RunView:
         unit["resumes"] = None
         unit.update(definition=definition, kind=KINDS.get(definition, "unit"),
                     parent=None if definition == "overseer" else data.get("parent"),
-                    model=data.get("model") or unit["model"])
+                    model=data.get("model") or unit["model"],
+                    runtime=_text(data.get("runtime")) or unit["runtime"])
         return unit
 
     @staticmethod
@@ -642,7 +644,7 @@ class RunView:
             link = self._links[name]
             return LinkUpdate(
                 id=name, holder=link["holder"], number=link["number"], tool=link["tool"], toolkit=link["toolkit"],
-                coder=link["coder"], colead=colead_of(link["holder"], link["number"]), call=link["call"],
+                coder=link["coder"], runtime=link["runtime"], colead=colead_of(link["holder"], link["number"]), call=link["call"],
                 brief_index=link["brief_index"], status=link["status"],
                 submissions=[LinkSubmission(**sub) for sub in link["submissions"]], commit=link["commit"],
                 cost_usd=self._link_spend.get((link["group"], link["tag"])), last_seq=link["last_seq"])

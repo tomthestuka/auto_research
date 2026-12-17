@@ -122,8 +122,9 @@ and keys it reads are module constants.
   ui_launch_nav): `provider` is its latest `cost.call` (by `data.instance`) whose `data.role` is not `coder`
   (the pipeline books its coder's calls under the holder's instance with role `coder`: they belong to the link,
   not to the holder; the spend still counts in `cost_usd`); `model_id` its latest `unit.turn.start`
-  `data.model` (by actor), else its latest such `cost.call`'s `model`; `runtime` its latest `session.open`
-  `data.runtime` or `unit.turn.start` `data.runtime` (by actor): None where neither names it, never inferred.
+  `data.model` (by actor), else its latest such `cost.call`'s `model`; `runtime` (its harness) its latest `session.open`
+  `data.runtime`, `unit.turn.start` `data.runtime` (by actor) or `unit.spawn` `data.runtime` (row H2 of ui_harness: a
+  spawn, also a resume's reopen, names it before any turn): None where none names it, never inferred.
   `model` stays the member its spawn recorded.
 - Run (row S1b, main's round-2 ruling 8): its state is `run_access.run_summary`'s, read from the rows alone.
   The run has an **end** when the last row read is a `run.end` (`monitor.events.RUN_END`, the line a run's
@@ -367,7 +368,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(summary)`;
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
 - `routes._launching(summary)`, `routes._item(summary)` (row L1).
-- `models.LinkUpdate` (`number`, `colead`, `call`, `brief_index`, `last_seq`), `LinkSubmission`, `LinkStatus`,
+- `models.LinkUpdate` (`number`, `colead`, `call`, `brief_index`, `last_seq`, `runtime`), `LinkSubmission`, `LinkStatus`,
   `LinkEntry`, `LinkActivity`; `fold.colead_of(holder, number)`, `fold.link_activity(rows, link, after)`, `LINK_OPEN`,
   `LINK_REOPEN`, `LINK_CLOSED`, `CHAIN_STOPPED`, `FILING_EVENT`, `BRIEF_ID`, `CODER_LINES`, `LINK_ENDED`, `_segment`;
   `fold._link_row`, `_filed_by`, `_submission`; `routes.activity`.
@@ -474,3 +475,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - 2026-12-16 — Row C1 of ui_launch_nav: a `run.resume.refused` line folds into a `notice` marked `run: refused` (`RunMark`
   gains `refused`), with the run's own summary as its text; the server's own words in `talk.py` (a run not running, not
   answering, timed out or broken off) are plain sentences, "UI socket" no longer shown. OpenAPI regenerated.
+- 2026-12-16 — Row H2 of ui_harness: the fold reads an agent's `runtime` from its `unit.spawn` line (a later turn start or
+  `session.open` refines it); `LinkUpdate` gains `runtime`, the coder's harness from the link's latest
+  `coder.session_start`, None when unnamed. OpenAPI and `api.ts` regenerated.
