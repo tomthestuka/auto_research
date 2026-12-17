@@ -130,4 +130,7 @@ async def check_member_media() -> None:
         )
 
 
+# A paid check: not sent once an earlier check failed (preflight's checklist reads the marker).
+check_member_media.not_run_after_failure = "not sent"  # type: ignore[attr-defined]
+
 __all__ = ["PROBE_TIMEOUT_S", "check_member_media"]
