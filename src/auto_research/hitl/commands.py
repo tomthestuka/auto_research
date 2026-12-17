@@ -8,9 +8,14 @@ human can drive the run at any time:
 - ``/status [question]`` — report the run's state; the ``status_monitor`` reporter reads the run's
   own ledger through :class:`~auto_research.agents.react.MonitorToolProvider` and answers.
 - ``/steer <role> <message>`` — queue a message for a role (delivered at its next ReAct step);
-  ``/steer all`` broadcasts to every role.
+  ``/steer all <message>`` is the announcement (:func:`announce_command`).
 - ``/stop`` — interrupt the run now (the Ctrl-C a run without a terminal cannot receive):
   cancel in-flight work, clean up deterministically, end with ``UserInterruptionError``.
+
+**The announcement** (user ruling 2026-12-17): what the human says that answers no question and
+steers no one agent (the UI's dock box, a plain Telegram message, ``/steer all``) is one
+announcement to every live unit of the team, the overseer included, never a coding link's coder or
+co-lead: one ``inbox.put`` of kind ``announcement`` per recipient, delivered like a steer.
 
 All state lives on the shared :class:`~auto_research.run_control.RunControl`; this module only
 parses + routes and returns Markdown to send back. ``wait_reply_or_stop`` is the shared
@@ -26,7 +31,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from auto_research.run_control import STOP_SENTINEL, RunControl
+from auto_research.run_control import ANNOUNCEMENT, STOP_SENTINEL, RunControl
 
 # Roster entry: (team, agent_key, model_id, summary), the summary what the seat's definition is for
 # (its ``summary``). The human addresses a role by its **id** — its 1-based position in this list,
@@ -37,6 +42,9 @@ RosterEntry = tuple[str, str, str, str]
 # Every reply an invalid command produces starts with this, so a human sees at a glance that
 # nothing was queued or acted on (a command either takes effect or says why, immediately).
 _REJECTED = "⚠️ "
+
+#: The id prefix of an announcement's inbox puts: ``announce/<announcement id>/<instance>``.
+ANNOUNCE_PREFIX = "announce/"
 
 #: The immediate answer to the commands whose work takes a while (ruling D8): sent before the work
 #: starts, so the human knows the command landed. `/stop`'s outcome follows as the landing
@@ -91,13 +99,16 @@ class CommandContext:
     run_id: str = ""
     # (agent_key) -> the parent whose stop ended it, or None (row S5): `/steer` refuses a stopped unit.
     stopped_by: Callable[[str], str | None] | None = None
+    # () -> the run's overseer instance, or None: told every announcement (it is in no roster).
+    overseer: Callable[[], str | None] | None = None
 
 
 def _known_commands() -> list[tuple[str, str]]:
     return [
         ("/help", "List commands and the live team/role/model roster."),
         ("/status [question]", "Report the run's state; add a question to ask about it."),
-        ("/steer <id> <message>", "Send a message to one role's next step (id from `/help`; `all` = every role)."),
+        ("/steer <id> <message>", "Send a message to one role's next step (id from `/help`; `all` announces it to "
+                                  "the whole team)."),
         ("/stop", "Interrupt the run now — no report; resume=True continues it."),
     ]
 
@@ -135,6 +146,9 @@ async def dispatch_command(
     parts = text.lstrip("/").split(maxsplit=1)
     name = parts[0].lower().split("@", 1)[0] if parts and parts[0] else ""
     arg = parts[1].strip() if len(parts) > 1 else ""
+    if name == "steer" and _steer_target(arg, ctx) == "all":
+        # `/steer all <text>` is the announcement: one path, its lines the announcement's.
+        return await announce_command(ctx, "".join(arg.split(maxsplit=1)[1:]), source=source)
     data: dict[str, Any] = {"text": text, "command": name, "source": source}
     if name == "steer":
         data["to"] = _steer_target(arg, ctx)
@@ -193,6 +207,44 @@ async def steer_command(ctx: CommandContext, to: str, text: str, *, source: str 
                           data={"text": text, "command": "steer", "source": source, "to": to})
     reply, accepted = steer_unit(ctx, to, text)
     return await _replied(ctx, "steer", reply, accepted)
+
+
+async def announce_command(ctx: CommandContext, text: str, *, source: str | None = None) -> CommandReply:
+    """Announce ``text`` to every live unit of the team (user ruling 2026-12-17): the roster's units a
+    parent's stop did not end, then the run's overseer, in that order, each once; never a coding
+    link's coder or co-lead (the roster holds neither). One id for the announcement; per recipient
+    one ``inbox.put`` of kind ``announcement`` with id ``announce/<id>/<instance>``, delivered like a
+    steer (at the unit's next step). Recorded ``hitl.command {command: announce, text, source,
+    announcement, to}`` before the puts, then ``hitl.command.reply``. Refused, putting nothing: an
+    empty text, or no live recipient."""
+    text = (text or "").strip()
+    recipients = [key for _, _, key, _ in _roster_rows(ctx) if _stopped(ctx, key) is None]
+    overseer = _overseer(ctx)
+    if overseer:
+        recipients.append(overseer)
+    recipients = list(dict.fromkeys(recipients))
+    announcement = uuid4().hex[:12]
+    await _record_command(ctx, "hitl.command", level=2, summary="human announced to the team",
+                          data={"command": "announce", "text": text, "source": source,
+                                "announcement": announcement, "to": recipients if text else []})
+    if not text:
+        return await _replied(ctx, "announce", f"{_REJECTED}Nothing to announce: the text is empty.", False)
+    if not recipients:
+        return await _replied(ctx, "announce", f"{_REJECTED}Every role was stopped by its parent: nothing "
+                              "runs to read an announcement.", False)
+    for key in recipients:
+        ctx.run_control.add_steer(key, text, kind=ANNOUNCEMENT, msg_id=f"{ANNOUNCE_PREFIX}{announcement}/{key}")
+    names = ", ".join(f"`{key}`" for key in recipients)
+    return await _replied(ctx, "announce", f"📣 Announced to the team: {len(recipients)} agent(s) ({names}) "
+                          "read it at their next step.", True)
+
+
+def _overseer(ctx: CommandContext) -> str | None:
+    """The run's overseer instance, or ``None`` (none wired, or the read failed)."""
+    try:
+        return ctx.overseer() if ctx.overseer is not None else None
+    except Exception:  # noqa: BLE001 — the team still hears the announcement
+        return None
 
 
 #: How long an acknowledgement may hold up the command it acknowledges (a `/stop` waits for it).
@@ -316,7 +368,8 @@ def _steer_target(arg: str, ctx: CommandContext) -> str | None:
 
 
 def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
-    """Queue a steer for one roster id (or ``all``). Returns ``(reply, accepted)``.
+    """Queue a steer for one roster id (``all`` never reaches here: it is the announcement). Returns
+    ``(reply, accepted)``.
 
     Targeting is by **id**, not role name: the id is what `/help` prints, so what is displayed is
     exactly what is accepted. A name that used to work answers with its id rather than silently
@@ -331,21 +384,6 @@ def _steer(arg: str, ctx: CommandContext) -> tuple[str, bool]:
             False,
         )
     target, message = bits[0], bits[1].strip()
-
-    if target.lower() == "all":
-        live = [key for _, _, key, _ in rows if _stopped(ctx, key) is None]
-        if not live:
-            return (f"{_REJECTED}Every role was stopped by its parent: nothing runs to read a steer.\n"
-                    f"{_roster_listing(ctx)}", False)
-        for key in live:
-            steer_unit(ctx, key, message)
-        skipped = len(rows) - len(live)
-        return (
-            f"📨 Steer **queued** for all {len(live)} live role(s) — each is delivered at that role's "
-            "next step (a role inside a long tool call sees it when that call returns)."
-            + (f" {skipped} stopped role(s) left out: a parent's stop ended them." if skipped else ""),
-            True,
-        )
 
     if not target.isdigit():
         named = [row for row in rows if row[2] == target]
@@ -521,7 +559,9 @@ async def wait_reply_or_stop(
 
 __all__ = [
     "CommandContext",
+    "ANNOUNCE_PREFIX",
     "CommandReply",
+    "announce_command",
     "dispatch_command",
     "steer_command",
     "steer_unit",

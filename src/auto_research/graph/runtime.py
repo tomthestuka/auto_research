@@ -853,7 +853,8 @@ def command_context(
     ``spawner`` (``() -> units.spawn.Spawner | None``, the run's spawn registry as it is read; row S5):
     the roster names each instance a parent's stop ended "stopped by <parent>", also one a resumed run
     never wired (its model read from its seat file, ``units.spawn.seat_model``), and ``/steer`` refuses it
-    (``CommandContext.stopped_by``)."""
+    (``CommandContext.stopped_by``); the run's overseer, from the same registry, is told every
+    announcement (``CommandContext.overseer``)."""
     from auto_research.hitl.commands import CommandContext, make_status_answer
     from auto_research.units.spawn import seat_model
 
@@ -881,6 +882,11 @@ def command_context(
             entries.append((child.definition, name, _model_label(model) or "?", f"stopped by {child.stopped_by}"))
         return entries
 
+    def overseer() -> str | None:
+        held = registry()
+        seat = getattr(held, "overseer", None)
+        return getattr(getattr(seat, "unit", None), "agent_key", None)
+
     jsonl_path = getattr(monitor, "jsonl_path", None)
     return CommandContext(
         run_control=run_control,
@@ -890,6 +896,7 @@ def command_context(
         monitor=monitor,  # commands land in the ledger, like every other actor
         run_id=run_id,  # button payloads carry it, so another run's tap is refused
         stopped_by=stopped_by,
+        overseer=overseer,  # told every announcement
     )
 
 

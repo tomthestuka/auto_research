@@ -162,7 +162,8 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   resumed run's pending inbox is put − shown (step 5 R2c, `run_control.inbox_state`). `Inbox.inject` attaches the
   figures an entry shows (a child's delivered report's, `InboxEntry.figures`) as images on its message
   (`Injection.figures`), each once per session within the image budget (`Unit.attach_figures`, R7); a figure past the
-  budget is named under the text by its receipt handle. The boundary hooks `Inbox`, `CoderEvent` and
+  budget is named under the text by its receipt handle. A human steer's line reads "<role> received a human
+  steer", an announcement's "<role> received a human announcement". The boundary hooks `Inbox`, `CoderEvent` and
   `ParentNotice` live here (re-exported by `agents.loop_hooks`, whose `role_hooks` places them).
   The module imports `auto_research.agents` only inside functions.
 - **Report text copies (B5c, user ruling 2026-11-20).** After every accepted `write_report` /
@@ -834,3 +835,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   arriving during the run's stop not run (the measured race: the root sent model requests between a /stop
   and the run task's cancel, which waits for the stop's steps).
 - 2026-12-07 — Row T4 (module ui_runtime): `channel._notice` returns `(told, noticed)` and `ParentNotice` sets `HarnessFault.noticed` too, so a notice recorded for the UI is not written again (main's ruling 3).
+- 2026-12-17 — Module announce: `Inbox` records a shown announcement as "<role> received a human announcement".

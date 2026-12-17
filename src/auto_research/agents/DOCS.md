@@ -490,7 +490,8 @@ oldest first (B5b: a later cut no longer overwrites an earlier link's record), p
 call answered, then what code restates — and removes the link from the end; `close()` applies the
 last one after the loop. The outcome is code's facts alone (`_outcome_for`; user ruling 2026-12-02:
 no fork summarises a closed link). **What code restates (C4):** the seat's exchange with the human word for word
-(`AgentRole.human_exchange`: every text it sent the human and every human text it was shown,
+(`AgentRole.human_exchange`: every text it sent the human and every human text it was shown, an
+announcement included (its head in `compaction.HUMAN_HEADS` and `history._HUMAN_HEADS`),
 recorded at the inbox drain and by the channel's `message` to the human (the seat hands it
 `_note_human`), started from the ledger's `channel.message`/`channel.reply` events by
 `history.human_exchange` for a seat in a new process; labelled as direction to follow, never a
@@ -1238,3 +1239,4 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-12-16 — Module colead_shell, row CS3: the refunds `react._colead_failure` and `react._gate_infrastructure_failure` grant are the settings `tool_author_colead_refunds` and `tool_author_infra_refunds`, read at the call; the constants `COLEAD_REFUNDS`, `INFRA_REFUNDS` are gone.
 - 2026-12-16 — Module colead_shell, review of ST2: `execute_coder_message` answers a halted session's `not_run` as not run; `drive_authoring` halts a session registered after the stop.
 - 2026-12-16 — Module colead_shell, stop join fix: `submit_for_review` gives its submission back when the run's stop ends its gate (`CancelledError` from `run_gate_step`), so a submission in flight is not charged; `drive_authoring` halts a late-registered session with the run's control.
+- 2026-12-17 — Module announce: the human's announcement (`[Announcement from the human to the whole team]`) is a human text: kept word for word by the compaction (`HUMAN_HEADS`) and read back by `history.human_exchange` (event suffix `.announcement`).

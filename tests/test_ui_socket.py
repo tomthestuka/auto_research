@@ -355,3 +355,49 @@ def test_an_edge_that_raises_is_answered_and_recorded(runtime):
     monitor, reply = asyncio.run(go())
     assert reply.status_code == 500 and reply.json()["ok"] is False and "edge fault" in reply.json()["text"]
     assert [(a["query_id"], a["accepted"]) for a in _lines(monitor, "hitl.answer")] == [("q1", False)]
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["posted", "failed"])
+def test_an_announcement_from_the_ui_is_echoed_to_the_run_s_channel(runtime, fails):
+    """The dock box's announcement, accepted, is echoed to the run's channel (production's edge over the Telegram
+    connector, its network faked), a refused one is not; an echo that fails is recorded ``hitl.echo_error`` and the
+    announcement stands."""
+    from auto_research.hitl.edge import HumanEdge
+    from auto_research.hitl.telegram import TelegramHandler
+    from auto_research.hitl.ui import RunSocket
+    from tests.doubles import FakeTelegramApp
+
+    app = FakeTelegramApp()
+    if fails:
+        async def refused(**kwargs):
+            raise RuntimeError("telegram is down")
+
+        app.bot.send_message = refused
+
+    async def go():
+        monitor = _monitor("r12")
+        control = RunControl(ledger=monitor)
+        sock = RunSocket("r12", monitor=monitor, edge=HumanEdge(TelegramHandler(app=app, chat_id="555")))
+        await sock.start()
+        try:
+            sock.attach_commands(_context("r12", monitor, control, []))
+            async with _client("r12") as client:
+                refused = await client.post("/announce", json={"text": " "})  # echoed nothing
+                reply = await client.post("/announce", json={"text": "Wrap up by noon."})
+            for _ in range(300):
+                if app.bot.sent or _lines(monitor, "hitl.echo_error"):
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            await sock.aclose()
+        return monitor, control, reply, refused
+
+    monitor, control, reply, refused = asyncio.run(go())
+    assert refused.status_code == 409 and reply.status_code == 200 and reply.json()["ok"], reply.text
+    assert [e.kind for e in control.peek_inbox("reviewer")] == ["announcement"]
+    if fails:
+        (error,) = _lines(monitor, "hitl.echo_error")
+        assert app.bot.sent == [] and "telegram is down" in error["error"]
+    else:
+        assert [m["text"] for m in app.bot.sent] == ["Announced to the team from the UI: Wrap up by noon."]
+        assert _lines(monitor, "hitl.echo_error") == []

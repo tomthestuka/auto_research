@@ -270,7 +270,8 @@ nothing re-spawns recursively.
   `/help` context; `units` a callable returning every unit the spawn registry holds; `spawner` (row S5)
   one returning the registry: the roster names each instance a parent's stop ended "stopped by <parent>",
   also one a resumed run never wired (its model from its seat file, `units.spawn.seat_model`), and
-  `CommandContext.stopped_by` reads the registry (`/steer` refuses a stopped unit).
+  `CommandContext.stopped_by` reads the registry (`/steer` refuses a stopped unit); `CommandContext.overseer`
+  names the registry's overseer instance, told every announcement (`hitl.commands.announce_command`).
 - `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason, spawner=None)` —
   `unit.spawn` for each starting unit (instance = its name, its topology parent named, no call, its `runtime`
   from `units.runtime.runtime_name`) and
@@ -494,3 +495,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Module colead_shell, row ST4 (F6): `Spawner.close_problems()` names only children still closing after the last close ("still closing after N s") or whose close failed; a late close stays the ledger's `spawn.close_timeout`.
 - 2026-12-17 — Row H1 (module ui_harness): `open_unit_instances` passes each starting seat's `runtime_name` to `open_instance`, so its `unit.spawn` names the harness.
 - 2026-12-17 — Row H6 (module ui_harness): a finished run clears every inbox still pending before its units' `unit.end` (`end_run`/`end_units` `finished=`, `RunControl.clear_inboxes`, `inbox.cleared` "the run ended"), so a steer no step read reads not delivered; a stopped or failed run keeps them for its resume (`tests/test_steers_run_end.py`).
+- 2026-12-17 — Module announce: `command_context` wires `CommandContext.overseer` from the spawn registry.

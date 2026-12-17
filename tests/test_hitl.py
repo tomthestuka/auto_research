@@ -465,35 +465,24 @@ def test_telegram_routes_concurrent_questions_by_reply_to():
     assert r1.answer == "answer-1" and r2.answer == "answer-2"
 
 
-def test_telegram_plain_reply_resolves_single_open():
-    handler = TelegramHandler(app=_FakeTGApp(), chat_id="555")
-
-    async def _run():
-        task = asyncio.create_task(handler(_query()))
-        while not handler._pending:
-            await asyncio.sleep(0)
-        handler.on_message(_tg_update("plain answer", reply_to_id=None))
-        return await task
-
-    assert asyncio.run(_run()).answer == "plain answer"
-
-
-def test_telegram_plain_reply_resolves_chunked_single_open():
-    """A plain reply resolves a single open query even when it was CHUNKED into several messages.
-    Regression: `_pending` maps every chunk's message_id to the SAME Future, so counting entries
-    (not distinct Futures) made one multi-chunk question look like "many open" and dropped the
-    plain reply — forcing reply-to (seen live: 4 plain sends ignored on a 2-chunk design review)."""
-    handler = TelegramHandler(app=_FakeTGApp(), chat_id="555")
+def test_telegram_a_reply_to_any_chunk_of_a_question_answers_it():
+    """User ruling 2026-12-17: only an explicit reply answers a question (a plain message is announced,
+    ``tests/test_hitl_announce.py``). A question CHUNKED into several messages maps every chunk's
+    message_id to the same Future, so a reply-to its later chunk answers it too."""
+    handler = TelegramHandler(app=_FakeTGApp(), chat_id="555", timeout_s=5)
     long_md = "para one.\n\n" + ("word " * 800) + "\n\npara two."  # > _CHUNK ⇒ multiple messages
 
     async def _run():
         task = asyncio.create_task(handler(_query(message=long_md)))
-        while len(handler._pending) < 2:  # wait until it has actually chunked into ≥2 messages
+        for _ in range(500):  # until it has actually chunked into ≥2 messages
+            if len(handler._pending) >= 2:
+                break
             await asyncio.sleep(0)
-        handler.on_message(_tg_update("plain answer to chunked", reply_to_id=None))
+        assert len(handler._pending) >= 2, "every chunk of the question maps to it"
+        handler.on_message(_tg_update("answer to chunked", reply_to_id=max(handler._pending)))
         return await task
 
-    assert asyncio.run(_run()).answer == "plain answer to chunked"
+    assert asyncio.run(_run()).answer == "answer to chunked"
 
 
 def test_telegram_on_message_ignores_other_chat_bot_empty():
