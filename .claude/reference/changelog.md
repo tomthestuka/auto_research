@@ -376,3 +376,11 @@ periods, one clause per ruling; detail in git history.
 - 2026-12-16 — **Hygiene as you go** (user rulings): a closed module's plan is deleted once its rulings are in the
   changelog, no longer archived; "clean up", "wrap up" and "end session" are one procedure, stated in the plugin's
   user file; the plugin's `/handoff` skill removed (the main skill holds its rules).
+- 2026-12-17 — **Module ui_launch_nav** (user reports from the S7 launch): the launch checks stream in place of "run
+  not found"; the agent panel is a resizable pane beside the map (react-resizable-panels) with a way back (the empty
+  map, the agent again, Esc, browser Back, "← Conversation" below 1280 px); Details show the model as recorded and
+  the agent runtime (`unit.turn.start` gains `runtime`; additive, no ledger format bump); a coding link is one node
+  with its co-lead under it and its own panel (Brief, Coder, CI, Review, Commit, spend; coder `cost.call` lines carry
+  `group` and `link`, `coder.tool_use` its call id); Stop and Resume show their progress; the UI text rewritten
+  plainly. Rulings (main): the runtime shown only when recorded; a holder's spend includes its coders (review F8
+  rejected).

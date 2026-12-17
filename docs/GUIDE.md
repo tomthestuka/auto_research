@@ -286,24 +286,30 @@ UI listens on 127.0.0.1 only and needs no Node to run (its built files are commi
 
 - **New run:** write the question, context and constraints; pick the human channel (one that cannot run here is
   shown greyed with why) and the caps. The team is drawn as a map (solid lines: starting agents under their
-  parent; dashed: what each may start); click an agent to edit it in a panel over the map (name, parent, model,
+  parent; dashed: what each may start); click an agent to edit it in a panel beside the map (name, parent, model,
   brief, what it may start; More fields for the rest), add a child or remove it; the request stays on the right
   while you edit. Load the default
   team, a file or a past run's team; Save downloads it as JSON. Check shows what the launch would refuse, on the
-  agent it concerns; Launch starts the run. Launching a run that already exists offers to open it (or resume it).
+  agent it concerns; Launch starts the run and opens it, listing the launch checks as they pass (a refused launch
+  shows why). Launching a run that already exists offers to open it (or resume it).
 - **A run:** the sidebar lists runs by day with their state and spend, and marks a run waiting on you; it folds to a
   rail (below 1280 px by default, and while an agent's panel is open). The map shows every agent, helper agents
   under the agent that started them, coloured by status, with how long it has been in that state and its spend (its
-  definition and model on hover); the overseer is a chip at the top left. Click an agent to open its panel over the
-  map (over the conversation on a narrow screen): Activity (its messages and tool calls), Brief (what it was asked;
-  the text as sent behind "Show raw"), Details, and "Steer <agent>", whose reply shows under the box. Esc closes
-  the panel. The conversation on the right is the run's thread with you: questions, reports, your answers, and
+  definition and model on hover); the overseer is a chip at the top left. A tool being written (a coding link) is
+  one node under the agent that asked for it, with its co-lead under the node; its panel has the link's Brief, the
+  coder's activity, each CI run, each review, the commit and the link's spend. Click an agent to open its panel
+  beside the map (in the conversation's place below 1280 px, where "← Conversation" returns to it and counts what
+  waits there): Activity (its messages and tool calls), Brief (what it was asked; the text as sent behind "Show
+  raw"), Details (its model as the run recorded it: provider, model id, member, agent runtime), and "Steer <agent>",
+  whose reply shows under the box. Drag the panel's edge to resize it (the width is kept in this browser). Esc,
+  clicking the agent again or the empty map, and the browser's Back close the panel. The conversation on the right is the run's thread with you: questions, reports, your answers, and
   lines where the run started, stopped or resumed. A question or a report waiting for you is pinned at its top
   with the answer box. Type `/` in the empty box (or press ⌘K / Ctrl+K) for the command palette: status, stop or
   resume, a report version, any agent, steer an agent, the theme, the sidebar. Typed `/status` and `/stop` still
   work; `/steer <agent> <text>` opens that agent's panel with your words in its steer box, for you to send; any
   other text starting with `/` is sent as your answer. Report (top bar) opens a version in a new tab; Stop and
-  Resume ask for confirmation.
+  Resume ask for confirmation, then say what they are doing: "Stopping…" with the stop's steps over the map until
+  the run has ended (a failed stop offers "Retry stop"), and "Resuming…" until the run is back or says why not.
 - A run launched for the browser alone starts at once; a run attended on Telegram, Slack or the terminal first asks
   you there to confirm the channel works (the browser shows that question but cannot answer it).
 - Closing the browser or restarting the UI leaves the run running; reopen it and the page catches up. A run
