@@ -511,3 +511,17 @@ guarded by the oracle and the full suite) with the providers composed into tool 
 **Housekeeping after Phase 3** (user, 2026-12-04, parked): working conventions move out of CLAUDE.md and git into a
 local, untracked file beside the memory items (§3's "Coding subagents" and process items, §13 "This machine", their
 changelog lines); CLAUDE.md keeps repository information and the working rules every contributor needs.
+
+**Co-lead shell and the stop (module colead_shell, 2026-12-16; `logs/dev/reviews/colead_shell.md`):** a cancel during a
+throwaway CI store's start waits for that start (bounded by the store's start and join limits; no verdict recorded);
+an outer cancel of a co-lead review shell's close may remove its `/tmp` under a server still exiting; the co-lead's
+call stamps name the submitted worktree as toolkit root (it cites nothing); one-RPC windows: a halt during Codex's
+`turn_start` sends no interrupt, a Claude interrupt may precede the query write (the teardown's disconnect ends
+either); a submit cancelled during the co-lead's review leaves `submits_used` +1 in memory, shown in the run-end link
+record (a resume reads `pipeline.link.counts`, which has none). Parked: CIStore relay "Task was destroyed but it is
+pending!" (87 records in S7's backend.log, one burst per CI test run's end); two deterministic reproductions against
+the real gateway pass; trigger not identified, no fix without a reproduction. Flaky under load:
+`tests/test_unit_processes.py::test_a_cancelled_teardown_still_ends_every_shell_and_opener_and_removes_every_tmp`
+("processes outlived the cancelled teardown"; failed 3 of 3 alone on main on 2026-12-17 while another module's
+suite ran; to diagnose). Test harness: `tests/test_store_catalog.py`'s Postgres fixture errors (`initdb` not found)
+instead of skipping when the conda env's `bin` is not on PATH.

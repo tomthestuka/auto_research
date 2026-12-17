@@ -173,7 +173,10 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
    first (the stop waits for it; `tests/invariants/test_subtree_stop.py`). From a run's stop request, a unit sends no model
    request and runs no tool for the rest of the run (our loop holds at each iteration and before each request, an agent
    runtime's request is recorded `after_stop` and its session interrupted, the door answers a call "not run: the run
-   is stopping"; `unit.stop.held`; row TT); a turn whose `turn_end` was accepted still delivers its report.
+   is stopping"; `unit.stop.held`; row TT); every open coding session is halted at the same request (its CI runs
+   stopped, its coder's tools answered not run, its coder interrupted, a link still connecting never driven), and a
+   gate the stop ends leaves the lead's call cancelled, uncharged; the disconnect and the tree's reset stay in the
+   teardown (module colead_shell); a turn whose `turn_end` was accepted still delivers its report.
 2. **Runtime-minted receipts.** Every call's output and declared product is hashed and stamped by the runtime, with the
    environment it ran in.
 3. **Every value a claim rests on is cited, with a fixed evidence predicate** (what may be cited; only an evidence box
@@ -387,7 +390,9 @@ state under the data dir).
   ended by a subtree stop, its seat file written at `pipeline.link.open` with the link's chosen member), each review
   a fresh keyed turn `review/<k>` through its own door over the place `submission`; a shell only (no REPL: it runs
   no toolkit tool as a registered call, so all it runs is navigation; it runs the submitted tree's code, new
-  tool included, through its shell; user D2, 2026-12-04), no network or web, a throwaway CI store per review
+  tool included, through its shell; user D2, 2026-12-04; its shell's server runs in the toolkit's default environment
+  and each command in the changed package's environment, recorded `colead.shell_env {env, reason}` and named in its
+  review turn's instructions, a change to `envs/` running in the default and judged by the CI pipeline), no network or web, a throwaway CI store per review
   turn for a tree with a store tool, no store keys; a shell or CI store that fails to start is the review's
   infrastructure failure (no credit); a review in flight at a crash is re-run as a new keyed turn. A unit is told the
   landings of the toolkits it runs and of its author target only; a holder's task catalogue lists its own toolkits and
@@ -433,7 +438,9 @@ state under the data dir).
   briefed, granted, asked, resumed or delivered, and a text to or from it is refused naming who stopped it. Then, in a
   shielded task the call waits for: a job asked of the subtree from outside answered failed once (`job.answer`,
   `stopped`), a job the subtree asked closed (`job.stopped`, the receiver's answer turn cancelled and ended on its
-  ledger); per unit leaf to root, each wait bounded by `child_close_timeout_s` (`spawn.close_timeout`): its tool call
+  ledger); per unit leaf to root, each wait bounded by `child_close_timeout_s` (`spawn.close_timeout`; a child is
+  cancelled once, a later close waits for it, and the run's checklist names a child still closing or whose close
+  failed): its tool call
   aborted, its turns awaited, its processes closed (a starting seat's through `UnitProcesses.close`), its store keys
   revoked, its inbox cleared, `unit.end` "stopped by <parent>"; a stopped holder's open links closed as one node
   (`Chain.close`: committed with its `commit` receipt minted once when the authoring branch holds it, `start_failed`

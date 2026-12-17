@@ -366,3 +366,10 @@ periods, one clause per ruling; detail in git history.
   table (plan files, tests, known failures, worktrees, gate, guards, review, logs, toolkit, live spend); live-cell
   wiring rules to `testing.md`, the collector-test rule to `models.md`. A stateless "nothing lost" check found 23
   gaps (git deletion loosened, main's rules on-demand only, board rules weakened, dropped how-tos), all fixed.
+- 2026-12-16 — **Module colead_shell merged** (found live in S7): a co-lead's shell server in the toolkit's default
+  environment, its commands in the package's; the review shell opened and closed in one task; a stop halts every open
+  coding session at once (CI stopped, coder tools refused, the coder interrupted through its SDK); the gate's pytest off
+  the run's event loop (it had frozen the whole run, the UI socket included, for each gate test run); a child
+  cancelled once at a stop; `agent_gate` reads passing strict xfails; `tool_author_colead_refunds` and
+  `tool_author_infra_refunds` settings. Rulings (user): stop, fix, resume; fix all found problems; commit messages in
+  Conventional Commits (prompt only); coordinators spawn coders concurrently.
