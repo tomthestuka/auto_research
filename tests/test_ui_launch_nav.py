@@ -7,6 +7,7 @@ of its own (``ui_server_runs.run_process``). Playwright's Chromium (``tests/ui_e
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from pathlib import Path
@@ -22,6 +23,11 @@ pytestmark = pytest.mark.slow
 RID = "browser-nav-run"
 #: A /status reply as wide as the step-7 run's (a fixed-width table): wider than any dock.
 WIDE_REPLY = "```\nRUN METRICS\n" + "  spawns     requested 0 · started 1 · not started 0 · filed 0 · failed 0 · open 1 " * 2 + "\n```"
+
+
+#: The page's saved split layouts (localStorage keys holding ``auto_research.split.``; the library prefixes them), as one JSON text.
+SPLITS = ("() => JSON.stringify(Object.keys(localStorage).filter(k => k.includes('auto_research.split.')).sort()"
+          ".map(k => [k, localStorage.getItem(k)]))")
 
 
 def _off_thread(fn, *args):
@@ -65,6 +71,7 @@ def _open_agent(page, name: str = "a1") -> None:
 
 
 @pytest.mark.xfail(strict=True, reason="rows N1, N2: the way back from an agent's panel")
+@pytest.mark.xfail(strict=True, reason="row P1: the agent panel above everything of the dock, resizable")
 @pytest.mark.parametrize("width", [1024, 1440])
 def test_n1_n2_the_way_back_is_named_and_the_empty_map_closes_the_panel(width, tmp_path, monkeypatch, browser):
     path = _ledger(tmp_path, monkeypatch, RID)
@@ -98,7 +105,6 @@ def test_n5_a_wide_status_reply_scrolls_inside_the_dock(tmp_path, monkeypatch, b
         assert inner["x"] >= outer["x"] - 0.5 and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + 0.5
 
 
-@pytest.mark.xfail(strict=True, reason="row P1: the agent panel above everything of the dock, resizable")
 @pytest.mark.parametrize("width", [1024, 1440])
 def test_p1_every_point_of_the_agent_panel_is_the_panels_and_its_width_is_kept(width, tmp_path, monkeypatch,
                                                                                 browser):
@@ -120,11 +126,15 @@ def test_p1_every_point_of_the_agent_panel_is_the_panels_and_its_width_is_kept(w
         if width >= 1280:
             handle = page.get_by_role("separator", name="Resize agent panel")
             before = page.get_by_role("region", name="Session a1").bounding_box()["width"]
+            saved = page.evaluate(SPLITS)
             handle.focus()
             for _ in range(4):
                 page.keyboard.press("ArrowLeft")
             after = page.get_by_role("region", name="Session a1").bounding_box()["width"]
             assert after > before + 10, (before, after)
+            # the layout is saved once the moves settle (react-resizable-panels debounces its save): a person's reload
+            # comes later than a script's, so wait for the save before reloading
+            page.wait_for_function(f"() => ({SPLITS})() !== {json.dumps(saved)}")
             page.reload()
             page.get_by_role("region", name="Session a1").wait_for()
             assert abs(page.get_by_role("region", name="Session a1").bounding_box()["width"] - after) < 2
