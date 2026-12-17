@@ -286,7 +286,7 @@ fetch at a time, none while the whole fetch is in flight, none for an update tha
 
 **`run/LinkPanel.tsx`** — `LinkPanel({runId, link, running, onOpenUnit})`, the content of the panel slot for `?link=<id>`
 (`RunPage` wraps it in a `FloatingPanel`, region `linkPanelLabel(link)` = "Link <n> <tool>"; an id the run does not
-hold reads "No coding link X in this run yet."). Header: label, status pill, spend, coder and toolkit. Tabs: **Brief**
+hold reads "No coding link X in this run yet."). Header: label, status pill, spend, `withHarness(coder, runtime)` and toolkit (the Coder fact names the harness the same way). Tabs: **Brief**
 (`briefOf(holderSession, link)`: the item at `link.brief_index` of the `links` of the holder's `author_chain` call whose
 call id is `link.call` (as the server saw it filed); its science context, expected behaviour and observed issue; when no
 filing names the link or the session holds no such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
@@ -494,7 +494,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
 - `RunMap({run, units, selected, onSelect(id | null), asker, beside})`: `AgentMap direction="LR"` ("Team map") over
   `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
   sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
-  under its holder, its `parent`), sublabel `definition · model` (the card's tooltip), status, `since`, cost,
+  under its holder, its `parent`), sublabel `definition · withHarness(model, runtime)` (the card's tooltip; a link node's: `withHarness(coder, runtime) · toolkit`), status, `since`, cost,
   "stopped by X"; the overseer (kind `overseer`) a small chip at the map's top left, region "Overseer" (its
   `StatusDot`, name, cost, one button opening its session, `aria-pressed` when open; what it does on hover); the
   status legend (list "Status legend") with only the states the tree holds, each "<State> <count>"; a banner for a
@@ -537,7 +537,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   (h2), its `StatusPill` ("stopped by X" when so), "for <duration>" (`durationSince(unit.since, useNow(5_000))`; none
   for a stopped unit, whose `since` may be the last working row's when the run reads dead), the session's
   `cost_usd` (the unit's until it loads), the member and the model id (`model · model_id`, whichever exist; row M2); Details lists
-  Definition, Model (`provider · model_id`, else "not recorded"), Member (`model`), Runtime (`runtime`, else "not recorded"), Parent, Instance, Turns. Tabs (shadcn `tabs`, controlled; Activity stays mounted
+  Definition, Model (`withHarness(provider · model_id, runtime)`; "not recorded" with ` · <harness>` after it when the model id is unrecorded; no row of its own for the runtime), Member (`model`), Parent, Instance, Turns. Tabs (shadcn `tabs`, controlled; Activity stays mounted
   behind the others, `hidden` while they show, so its opened calls and the reader's place survive a switch; Brief
   and Details mount when shown; one visible `tabpanel` at a time): "Activity" (default), "Brief", "Details". The body of each scrolls;
   header, tab list and steer box stay. **Activity**: each turn (a region "Turn <id>" under a thin divider with its
@@ -718,6 +718,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
 | `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the steer box and its reply |
+| `withHarness` | common/harness.ts | `text · harness`, the harness dropped when null or empty: the one join of a model or coder string and its harness |
 | `LinkPanel`, `linkPanelLabel`, `briefOf` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
@@ -919,3 +920,6 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   run to confirm.", empty coder and CI panels, the overseer tooltip, seat help lines and caps, the launch toasts,
   "Select a seat to edit it"); a refused resume ends "Resuming…" on the notice's `refused` mark, not on its words.
   Types regenerated.
+- 2026-12-16 — Row H3 of ui_harness: the harness shows beside the string it belongs to through one formatter, `common/harness.ts`
+  `withHarness`: the Model row of Details (the Runtime row is gone), a unit node's and a link node's map hover, the link
+  panel's header and Coder fact. A run that recorded no harness shows the string alone. Types regenerated by row H2.

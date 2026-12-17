@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { errorText, steer } from '@/api/client'
 import { useSession } from '@/api/queries'
 import { Cost } from '@/common/Cost'
+import { withHarness } from '@/common/harness'
 import { durationSince, useNow } from '@/common/relativeTime'
 import { Segments } from '@/common/Segments'
 import { StatusPill, statusWords } from '@/common/StatusDot'
@@ -261,10 +262,11 @@ function Details({ unit, session }: { unit: UnitUpdate; session: ReturnType<type
       <dl>
         <Fact label="Definition">{unit.definition}</Fact>
         <Fact label="Model">
-          {unit.model_id ? [unit.provider, unit.model_id].filter(Boolean).join(' · ') : <span className="font-normal text-muted-foreground">not recorded</span>}
+          {unit.model_id
+            ? withHarness([unit.provider, unit.model_id].filter(Boolean).join(' · '), unit.runtime)
+            : <><span className="font-normal text-muted-foreground">not recorded</span>{unit.runtime && ` · ${unit.runtime}`}</>}
         </Fact>
         <Fact label="Member">{unit.model ?? <span className="font-normal text-muted-foreground">none</span>}</Fact>
-        <Fact label="Runtime">{unit.runtime ?? <span className="font-normal text-muted-foreground">not recorded</span>}</Fact>
         <Fact label="Parent">{unit.parent ?? 'none'}</Fact>
         <Fact label="Instance"><span className="font-mono">{unit.instance}</span></Fact>
         <Fact label="Turns">

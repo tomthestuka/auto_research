@@ -11,6 +11,7 @@ import { useState, type ReactNode } from 'react'
 import { errorText } from '@/api/client'
 import { useLinkActivity, useSession } from '@/api/queries'
 import { Cost } from '@/common/Cost'
+import { withHarness } from '@/common/harness'
 import { Segments } from '@/common/Segments'
 import { StatusPill } from '@/common/StatusDot'
 import { Button } from '@/components/ui/button'
@@ -54,7 +55,7 @@ const BRIEF_FIELDS: [string, string][] = [
 ]
 
 function Facts({ link }: { link: LinkUpdate }) {
-  const rows: [string, string | null][] = [['Holder', link.holder], ['Tool', link.tool], ['Toolkit', link.toolkit], ['Coder', link.coder], ['Co-lead', link.colead]]
+  const rows: [string, string | null][] = [['Holder', link.holder], ['Tool', link.tool], ['Toolkit', link.toolkit], ['Coder', withHarness(link.coder, link.runtime) || null], ['Co-lead', link.colead]]
   return (
     <dl>
       {rows.filter(([, value]) => value).map(([name, value]) => (
@@ -226,7 +227,7 @@ export function LinkPanel({ runId, link, running, onOpenUnit }: {
           {link.cost_usd != null && <Cost usd={link.cost_usd} className="ml-auto shrink-0 font-mono text-[13px] font-medium" />}
         </div>
         <p className="mt-1 truncate font-mono text-[11.5px] text-muted-foreground" title="Coder and toolkit">
-          {[link.coder, link.toolkit].filter(Boolean).join(' · ')}
+          {[withHarness(link.coder, link.runtime), link.toolkit].filter(Boolean).join(' · ')}
         </p>
       </div>
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)} className="min-h-0 flex-1 gap-0">

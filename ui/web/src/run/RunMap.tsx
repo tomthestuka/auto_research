@@ -6,6 +6,7 @@
 import { Eye } from 'lucide-react'
 import { useMemo } from 'react'
 import { Cost } from '@/common/Cost'
+import { withHarness } from '@/common/harness'
 import { StatusDot, statusWords } from '@/common/StatusDot'
 import { cn } from '@/lib/utils'
 import { AgentMap } from '@/map/AgentMap'
@@ -34,7 +35,7 @@ export function treeOf(units: UnitUpdate[], attended = true, asker: string | nul
   const unitNodes = tree.map((u): MapNode => ({
     id: u.instance,
     label: u.instance,
-    sublabel: u.model ? `${u.definition} · ${u.model}` : u.definition,
+    sublabel: u.model ? `${u.definition} · ${withHarness(u.model, u.runtime)}` : u.definition,
     status: u.status,
     costUsd: u.cost_usd,
     stoppedBy: u.stopped_by ?? null,
@@ -47,7 +48,7 @@ export function treeOf(units: UnitUpdate[], attended = true, asker: string | nul
   const linkNodes = links.map((link): MapNode => ({
     id: linkNodeId(link.id),
     label: linkLabel(link),
-    sublabel: [link.coder, link.toolkit].filter(Boolean).join(' · ') || undefined,
+    sublabel: [withHarness(link.coder, link.runtime), link.toolkit].filter(Boolean).join(' · ') || undefined,
     status: LINK_COLOUR[link.status],
     linkStatus: link.status,
     costUsd: link.cost_usd ?? undefined,
