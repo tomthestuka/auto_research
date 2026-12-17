@@ -306,7 +306,10 @@ def _start(store, create_buckets: bool) -> str:
     if isinstance(store, LocalStore):
         if refused := health.refusals(store):
             raise SystemExit(f"store {store.name}: {'; '.join(refused)}")
-        record = launch.start(store)
+        try:
+            record = launch.start(store)
+        except RuntimeError as exc:  # the launch's refusals (placement, ports, host) are its message
+            raise SystemExit(str(exc)) from None
         lines.append(f"store {store.name}: serving on {store.s3_endpoint}, pids {record.get('pids')}")
     if create_buckets:
         from botocore.exceptions import ClientError

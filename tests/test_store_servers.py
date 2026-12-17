@@ -265,7 +265,6 @@ def test_a_socket_dir_others_can_enter_is_refused(make_store):
         launch.start(store)
 
 
-@pytest.mark.xfail(strict=True, reason="small_defects row 6: store start names a wrong socket folder, no traceback")
 def test_store_start_refuses_a_socket_dir_others_can_enter_naming_it_without_a_traceback(make_store, capsys):
     """Installer audit (2026-12-17): ``python -m auto_research.store start`` over a socket folder others can enter
     printed a raw traceback. The command exits non-zero with one message naming the folder, the mode found and the
