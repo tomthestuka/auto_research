@@ -1011,9 +1011,6 @@ def test_a_version_2_catalog_upgrades_moving_its_retired_products_rows(server, d
 
 # ---------------------------------------------------------------- flags by generation (module flag_generation)
 
-G1 = "flag_generation G1: a flag, an object row and a retired row record the generation they belong to"
-
-
 async def fail(conn, h: str, reason: str = "the archive answered 404") -> dict:
     return await call(conn, "SELECT catalog.fail(%s, %s)", h, reason)
 
@@ -1045,7 +1042,6 @@ async def _s7(p, r, subject: str, *, verified: bool = True) -> str:
     return h
 
 
-@pytest.mark.xfail(strict=True, reason=G1)
 def test_a_stamp_names_a_generation_the_product_has_made(db):
     """A stamp records the production it is for: one the product has made (1 up to its generation), one row
     per (generation, flag, receipt); the form without a generation is gone."""
@@ -1069,7 +1065,6 @@ def test_a_stamp_names_a_generation_the_product_has_made(db):
     asyncio.run(body())
 
 
-@pytest.mark.xfail(strict=True, reason=G1)
 def test_object_rows_record_the_generation_that_committed_or_adopted_them_and_a_retire_keeps_it(db):
     async def body():
         p = await db.agent("producer", "wa")
@@ -1094,7 +1089,6 @@ def test_object_rows_record_the_generation_that_committed_or_adopted_them_and_a_
     asyncio.run(body())
 
 
-@pytest.mark.xfail(strict=True, reason=G1)
 def test_the_pointer_rules_read_the_flags_of_the_products_own_generation(db):
     """S7: flags stamped on generations 1 and 2 do not keep generation 3 from becoming current (the
     reconciler's move, a retire's replacement); a late stamp on an old generation leaves the pointer; a
@@ -1124,7 +1118,6 @@ def test_the_pointer_rules_read_the_flags_of_the_products_own_generation(db):
     asyncio.run(body())
 
 
-@pytest.mark.xfail(strict=True, reason=G1)
 def test_a_clear_covers_the_flag_on_every_generation_up_to_now(db):
     """Main's ruling: the human's clear covers every stamp of that flag since the last clear, whatever
     production it names; a flag live only on an earlier generation is still the human's to clear."""
@@ -1150,7 +1143,6 @@ async def _triggers(d: Db) -> list[tuple]:
         return [tuple(row) for row in await cur.fetchall()]
 
 
-@pytest.mark.xfail(strict=True, reason=G1)
 def test_a_version_3_catalog_upgrades_giving_each_flag_and_object_its_generation(server, db):
     """The v4 upgrade on step 7's history: each stamp gets the generation its product was at when it was
     stamped (r46 at 1, r47 at 2), each object the generation that committed it, each retired row the

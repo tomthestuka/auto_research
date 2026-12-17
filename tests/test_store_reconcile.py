@@ -637,8 +637,6 @@ def test_a_product_made_from_a_flagged_product_never_becomes_current(env):
 
 
 
-@pytest.mark.xfail(strict=True, reason="flag_generation G2: the qualifier reads the flags of the candidate's own "
-                                       "generation and of each input's generation")
 def test_a_product_whose_failed_generations_were_stamped_becomes_current_at_the_generation_that_committed(env):
     """Step 7: acquire gave up twice (generations 1 and 2, each stamped ``failed`` by the runtime), then a
     third generation committed; the reconciler verifies and promotes it. Each failed generation keeps its
@@ -662,7 +660,6 @@ def test_a_product_whose_failed_generations_were_stamped_becomes_current_at_the_
     asyncio.run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="flag_generation G1: a stamp names its generation")
 def test_a_product_made_from_a_flagged_generation_never_becomes_current_after_its_parent_is_made_again(env):
     """Guard (flag_generation; fails today only on the stamp's generation argument): the child's recipe input is the parent's flagged generation 1; the parent,
     retired by a unit and made again cleanly at generation 2, does not lend the child its clean flags."""

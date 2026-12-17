@@ -960,9 +960,6 @@ def test_a_retired_ancestors_flag_still_reaches_a_reader_through_the_recipe(worl
 
 # -- a flag counts at the generation it was stamped at (module flag_generation) --------------------
 
-G2 = "flag_generation G2: a read carries only the flags of the generation that made the version it read"
-
-
 def _subject_product(world, subject: str) -> str:
     import psycopg
 
@@ -971,7 +968,6 @@ def _subject_product(world, subject: str) -> str:
                             (subject,)).fetchone()[0]
 
 
-@pytest.mark.xfail(strict=True, reason=G2)
 def test_s7_two_failed_generations_leave_the_third_that_committed_clean(world, tmp_path):
     """Step 7 (2026-12-17): acquire gave up twice (the archive answered 404, nothing stored), each call
     stamped ``failed`` through its claim; a third generation committed. A later read of it, and of a
@@ -1043,7 +1039,6 @@ def test_a_flagged_generations_descendant_keeps_the_flag_after_the_ancestor_is_m
     assert "failed" in reader.flags
 
 
-@pytest.mark.xfail(strict=True, reason=G2)
 def test_a_product_made_again_after_a_flagged_generation_reads_clean(world, tmp_path):
     """The parent's new generation was made by a clean call: a read of it carries nothing of the
     flagged generation a unit retired."""
@@ -1053,7 +1048,6 @@ def test_a_product_made_again_after_a_flagged_generation_reads_clean(world, tmp_
     assert reader.flags == []
 
 
-@pytest.mark.xfail(strict=True, reason=G2)
 def test_a_stamp_delayed_past_the_retry_lands_on_the_generation_that_failed(world, monkeypatch, tmp_path):
     """A failed call's stamp that cannot reach the catalog is retried after the next call; when that call
     is the retry that committed, the delayed stamp still names the generation that failed (the call's own
