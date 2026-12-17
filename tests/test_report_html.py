@@ -838,7 +838,6 @@ def test_a_table_and_a_figure_shown_from_their_receipts_carry_their_box(tmp_path
         assert f"\\arEvidence{{\\protect\\hyperlink{{{_anchor(parsed.handle)}}}" not in tex
 
 
-@pytest.mark.xfail(strict=True, reason="report_marks R1: the page still draws a letter before each box and tag")
 def test_no_letter_is_drawn_before_a_box_or_a_class_tag():
     """User ruling 2026-12-17 (retiring main's call D1): no E, C, F, P before a boxed value, a boxed
     reference or a class tag (popover, legend), so the report reads as prose; each box keeps its

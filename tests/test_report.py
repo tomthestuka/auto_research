@@ -205,7 +205,6 @@ def test_a_table_cites_in_one_cell_and_refuses_a_flagged_receipt(tmp_path):
 # -- value boxes (row 7): each value and quote in its box's macro --------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="report_marks R1: each box macro still leads with its letter")
 def test_each_value_and_quote_is_typeset_in_its_boxs_macro_after_xcolor(tmp_path):
     """Receipts minted through production (``guard_toolkit_call``): an evidence value and quote, a
     defaulted argument (fixed), a chosen one (its box, then the call), a paper value (its box, then
