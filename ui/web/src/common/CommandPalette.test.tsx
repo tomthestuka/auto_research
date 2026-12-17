@@ -185,8 +185,8 @@ describe('row P — added after the code', () => {
 
   test('P10 "/" then a command typed on lands in the palette, the box stays empty, Enter runs it; Escape goes back to the box', async () => {
     const { user } = await openRun('/runs/r-live')
-    // the box once the open question pinned it in its card (it moves there, remounted)
-    await within(await screen.findByRole('region', { name: 'Needs you' })).findByText(/Which energy band/)
+    // the box once the open question is in (it names whom it answers)
+    await within(await conversation()).findByText(/Which energy band/)
     const box = await message()
     await user.type(box, '/status x')
     expect(within(await palette()).getByRole('combobox')).toHaveValue('/status x')

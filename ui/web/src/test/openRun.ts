@@ -21,5 +21,5 @@ export const teamMap = () => screen.findByRole('region', { name: 'Team map' })
 export const unitNode = async (name: string) =>
   within(await teamMap()).findByRole('button', { name: new RegExp(`^${name}\\b`) })
 export const conversation = () => screen.findByRole('region', { name: 'Conversation' })
-/** The one composer of the run's thread, wherever it sits (the Needs-you card or the dock's foot). */
+/** The one composer of the run's thread, at the dock's foot. */
 export const message = () => screen.findByRole('textbox', { name: 'Message' })
