@@ -366,7 +366,7 @@ def test_safe_filename(name, expected):
     assert tg._safe_filename(name) == expected
 
 
-# ── notify (seat-to-seat mirror) and the ambiguous-reply notice ──────────────
+# ── notify (seat-to-seat mirror) and the unrouted-message notices ──────────────
 
 
 def test_notify_posts_silently_and_opens_no_question():
@@ -402,7 +402,10 @@ def _two_open(handler, tmp_path):
     return run
 
 
-def test_a_plain_reply_with_two_questions_open_gets_a_notice_not_an_answer(tmp_path):
+def test_a_plain_message_with_two_questions_open_answers_neither(tmp_path):
+    """User ruling 2026-12-17: only a reply-to answers; a plain message is the human's announcement
+    (``tests/test_hitl_announce.py``), here before the run took messages, so the human is told it reached
+    nobody."""
     handler = _handler(_Bot())
 
     async def drive():
@@ -411,7 +414,7 @@ def test_a_plain_reply_with_two_questions_open_gets_a_notice_not_an_answer(tmp_p
     first, second = asyncio.run(_two_open(handler, tmp_path)(drive))
     assert (first.answer, second.answer) == ("a", "b")  # the plain message answered neither
     notices = [k["text"] for m, k in handler.app.bot.calls if m == "send_message"]
-    assert notices == [notices[0]] and "2 questions are open" in notices[0]
+    assert notices == [notices[0]] and "nobody" in notices[0]
 
 
 def test_an_unmatched_album_gets_one_notice(tmp_path):
@@ -423,7 +426,8 @@ def test_an_unmatched_album_gets_one_notice(tmp_path):
 
     first, _ = asyncio.run(_two_open(handler, tmp_path)(drive))
     assert first.attachments == []
-    assert sum(m == "send_message" for m, _ in handler.app.bot.calls) == 1
+    (notice,) = [k["text"] for m, k in handler.app.bot.calls if m == "send_message"]
+    assert "files reach an agent only as a reply" in notice.lower()
 
 
 def test_an_attachment_over_the_chat_ceiling_is_refused_before_it_is_read(tmp_path, monkeypatch):

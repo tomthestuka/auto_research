@@ -313,7 +313,12 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   (auth: `TELEGRAM_BOT_TOKEN` from BotFather) and awaits a reply via a Future resolved by `on_message`.
   **Multi-question ready:** `_pending` maps every posted `message_id → Future`, so a Telegram
   **reply-to** (`reply_to_message.message_id`) routes to the right pending query even with several open
-  (future parallel analysts); a plain reply resolves the single open one. **Sending** (`_send_md`):
+  (future parallel analysts). **Only an explicit reply answers** (user ruling 2026-12-17): `_route` returns the
+  open question a reply-to names (any chunk of it), else nothing; any other text (a plain message, or a reply
+  to a message that is no open question) is the human's announcement to the whole team (`_announce`, in a task
+  of its own kept in `_tasks`, which `aclose` cancels: `commands.announce_command(ctx, text,
+  source="telegram")`, its reply posted); before the run wired its command context the human is told the
+  message reached nobody and to send it again shortly. **Sending** (`_send_md`):
   the query (`_query_markdown`: header, body, hint) goes as a Bot API 10.1 **rich message**
   (`_send_rich` → `bot.do_api_request("sendRichMessage", rich_message={"markdown": …})`, since
   python-telegram-bot 22.8 does not wrap it), which renders headings, GFM tables, `$…$`/`$$…$$` math and
@@ -342,8 +347,10 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   `HumanResponse.notes` (`_sendable`). When the rich part falls back to HTML (or there are more than
   50 media), the files follow as `send_photo`/`send_document` replies to it (`_send_files`; a rejected
   photo is re-sent as a document), each registered so a reply to any of them answers the question.
-  **Inbound**: photos and documents route like text (`_route`: reply-to, else the single open
-  question; `handle_media`); the caption is the answer; an album (shared `media_group_id`) answers
+  **Inbound**: photos and documents route like text (`_route`: reply-to only; `handle_media`); the caption
+  is the answer; files sent as no reply to an open question (`_unrouted_files`): a non-empty caption is
+  announced, then a notice says files reach an agent only as a reply to its question and these were not
+  passed on (an album once, `_unrouted_albums`); an album (shared `media_group_id`) answers
   once, `_ALBUM_SETTLE_S` after its last item. Files download (`getFile`, ≤ 20 MB) into the query's
   `reply_dir` as `<message_id>_<safe name>` (`_safe_filename`); no `reply_dir`, an oversize file or a
   failed download becomes a note, never an error. The reply hint offers files only when `reply_dir` is set.
@@ -440,9 +447,10 @@ protocol, §7).
 - `TelegramHandler.notify(text)` — post Markdown as a read-only notice (`disable_notification`, rich
   then HTML); registers no pending question, so a reply to it answers nothing. Called by E12's seat
   router for each seat-to-seat text when `orchestration.yaml: channel_mirror` is on.
-- Ambiguous replies — a plain (non-reply-to) text, file or album that matches no single question
-  while two or more are open gets one notice (`_ambiguous_notice`) and answers nothing; an album is
-  noticed once (`_unrouted_albums`).
+- Unrouted Telegram messages — a text, file or album replying to no open question answers nothing:
+  its words are announced to the team (`_announce`), its files are not passed on and the human is told so
+  once (`_unrouted_files`; an album once, `_unrouted_albums`). Slack and WhatsApp are not pursued and still
+  answer the single open question with a plain reply.
 
 ## Changelog
 Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
@@ -534,3 +542,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-08 — Row LV6b-P2 (module ui_e2e; main's ruling on review 2 #2): a killed launch's ping is closed in one place, `close_killed_pings`, at the start of every launch and resume before the preflight, whatever the channel (the check no longer closes it).
 - 2026-12-08 — Module ui_e2e row LV6b (the live cell): the stale line "a UI-only edge is pinged, the UI answering" corrected to the ruled rule (no ping on `ui` alone); the live cell `tests/test_live_blue_ui.py` drives the launch-ping rules end to end on real models.
 - 2026-12-17 — Module announce (user ruling 2026-12-17): `announce_command`, one announcement to every live team unit and the overseer (kind `announcement`, one put each under one id, `hitl.command` `announce`); `/steer all` delegates to it; `CommandContext.overseer`.
+- 2026-12-17 — Module announce, Telegram (user ruling 2026-12-17): only a reply-to answers a question (no single-open fallback; `_ambiguous_notice` and `_open_count` retired); any other text is announced to the team, a caption sent without a reply too, with a notice that files go only with a reply; before the run takes messages the human is told the words reached nobody. Slack and WhatsApp keep the plain reply to a single open question.
