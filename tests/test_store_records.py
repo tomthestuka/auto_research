@@ -1112,9 +1112,6 @@ def test_a_stamp_delayed_past_the_retry_lands_on_the_generation_that_failed(worl
 
 # -- a claim does not outlive the call that opened it (flag_generation G3) ------------------------
 
-G3 = "flag_generation G3: a call's end gives up every claim it left held"
-
-
 def _events_of(world, recipe_hash: str) -> list[tuple]:
     import psycopg
 
@@ -1124,7 +1121,6 @@ def _events_of(world, recipe_hash: str) -> list[tuple]:
             (recipe_hash,)).fetchall()]
 
 
-@pytest.mark.xfail(strict=True, reason=G3)
 def test_a_claim_left_live_by_a_killed_call_is_given_up_so_the_retry_reads_clean(world, tmp_path):
     """Step 7 by renewal (review F1): a call killed mid-download leaves its claim live (the helper's own
     fail never runs) and its ``failed`` stamped on that generation. Left live, the retry within the lease
@@ -1154,7 +1150,6 @@ def test_a_call_that_committed_leaves_its_product_committed(world):
         assert "fail" not in [a for a, *_ in _events_of(world, recipe_hash)]
 
 
-@pytest.mark.xfail(strict=True, reason=G3)
 def test_a_release_the_catalog_cannot_record_is_retried_after_the_next_call(world, monkeypatch):
     """A claim the catalog could not give up at the call's end is named in the call's text and given up
     after the unit's next call, never dropped."""
