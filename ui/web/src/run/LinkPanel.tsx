@@ -1,15 +1,17 @@
 // One coding link's panel (module ui_launch_nav row K3; user report 4: "type B is an entire pipeline, and I cannot see
 // what the coder is doing"): the content of the run page's panel slot for `?link=<id>`, the region "Link <n> <tool>".
 // A header (status, spend, the coder's model, the toolkit it authors into) and five tabs: "Brief" (what the holder's
-// `author_chain` call filed for this link, read from the holder's own session), "Coder" (the coder's lines from
+// `author_chain` call filed for this link, read by `GET /api/runs/{id}/links/{link}/brief` from the holder's call row on
+// the ledger, so a compacted session does not hide it), "Coder" (the coder's lines from
 // `GET /api/runs/{id}/links/{link}/activity`: its text as markdown, each tool use collapsed under the tool's name with
 // the result inside), "CI" (each submission's gate verdict and failing checks), "Review" (each co-lead verdict and
-// its issues, and a button opening the co-lead's own session) and "Commit" (the sha). It takes no steer: the coder
+// its issues, and a button opening the co-lead's own session; a submission that will never be judged names why, the
+// fold's `unjudged`, in CI and Review alike) and "Commit" (the sha). It takes no steer: the coder
 // is driven by the pipeline, never by a message from the human.
 import { ChevronRight, GitBranch, Navigation } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { errorText } from '@/api/client'
-import { useLinkActivity, useSession } from '@/api/queries'
+import { useLinkActivity, useLinkBrief } from '@/api/queries'
 import { Cost } from '@/common/Cost'
 import { withHarness } from '@/common/harness'
 import { Segments } from '@/common/Segments'
@@ -18,7 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import type { LinkEntry, LinkUpdate, UnitSession } from '@/types/api'
+import type { LinkEntry, LinkSubmission, LinkUpdate } from '@/types/api'
 import { linkLabel, LINK_COLOUR } from './RunMap'
 
 /** The region's name: "Link <n> <tool>". */
@@ -33,22 +35,6 @@ function Label({ children }: { children: ReactNode }) {
 }
 
 // ---------- Brief ----------
-
-/** The link's brief: the item at `link.brief_index` of the `links` list of the holder's `author_chain` call whose call
- *  id is `link.call` (the call the server saw file it). Null when no filing names the link, or the session does not
- *  hold that call or item yet. */
-export function briefOf(session: UnitSession | undefined, link: LinkUpdate): Record<string, unknown> | null {
-  if (!link.call || link.brief_index == null) return null
-  for (const turn of session?.turns ?? []) {
-    for (const entry of turn.entries ?? []) {
-      if (entry.kind !== 'tool_call' || entry.call_id !== link.call) continue
-      const items = entry.arguments?.links
-      const item = Array.isArray(items) ? items[link.brief_index] : undefined
-      return item && typeof item === 'object' ? (item as Record<string, unknown>) : null
-    }
-  }
-  return null
-}
 
 const BRIEF_FIELDS: [string, string][] = [
   ['science_context', 'Science context'], ['expected_behavior', 'Expected behaviour'], ['observed_issue', 'Observed issue'],
@@ -68,8 +54,11 @@ function Facts({ link }: { link: LinkUpdate }) {
   )
 }
 
-function Brief({ link, holder }: { link: LinkUpdate; holder: ReturnType<typeof useSession> }) {
-  const brief = briefOf(holder.data, link)
+/** The link's brief: the item at `link.brief_index` of the `links` of the holder's `author_chain` call `link.call`,
+ *  as the server reads it from that call's row on the ledger. */
+function Brief({ runId, link }: { runId: string; link: LinkUpdate }) {
+  const filed = useLinkBrief(runId, link.id)
+  const brief = filed.data?.brief ?? null
   return (
     <div className="h-full space-y-3 overflow-y-auto px-4 py-3">
       {brief ? (
@@ -81,11 +70,11 @@ function Brief({ link, holder }: { link: LinkUpdate; holder: ReturnType<typeof u
         ))
       ) : (
         <p className="text-[13px] text-muted-foreground">
-          {holder.isPending
-            ? `Loading ${link.holder}'s session…`
-            : holder.isError
-              ? `${link.holder}'s session could not be read: ${errorText(holder.error)}`
-              : `${link.holder}'s author_chain call for this link is not in its session; the link line holds only this.`}
+          {filed.isPending
+            ? 'Loading the brief…'
+            : filed.isError
+              ? `The brief could not be read: ${errorText(filed.error)}`
+              : `No author_chain call of ${link.holder} names this link.`}
         </p>
       )}
       {!brief && <Facts link={link} />}
@@ -151,13 +140,16 @@ function Verdict({ value, pending }: { value: 'passed' | 'rejected' | 'approved'
     : <span className="text-muted-foreground">{pending}</span>
 }
 
+/** What a submission without a verdict reads: why it will never be judged when the ledger says so, else `waiting`. */
+const unverdicted = (s: LinkSubmission, waiting: string) => (s.unjudged ? `never judged: ${s.unjudged}` : waiting)
+
 function CI({ link }: { link: LinkUpdate }) {
   if (link.submissions.length === 0) return <p className={note}>No submissions yet.</p>
   return (
     <ul className="h-full space-y-2 overflow-y-auto px-4 py-3">
       {link.submissions.map((s) => (
         <li key={s.n} className="rounded-lg border bg-card px-3 py-2 text-[12.5px]">
-          <p>Submission {s.n} · <Verdict value={s.gate} pending="running" /></p>
+          <p>Submission {s.n} · <Verdict value={s.gate} pending={unverdicted(s, 'running')} /></p>
           {s.failing.length > 0 && (
             <p className="mt-1 text-muted-foreground">Failing: <span className="font-mono text-foreground">{s.failing.join(', ')}</span></p>
           )}
@@ -179,7 +171,7 @@ function Review({ link, onOpenUnit }: { link: LinkUpdate; onOpenUnit(instance: s
       <ul className="space-y-2">
         {link.submissions.map((s) => (
           <li key={s.n} className="rounded-lg border bg-card px-3 py-2 text-[12.5px]">
-            <p>Submission {s.n} · <Verdict value={s.review} pending={s.gate === 'rejected' ? 'not reviewed (the CI rejected it)' : 'not judged yet'} /></p>
+            <p>Submission {s.n} · <Verdict value={s.review} pending={s.gate === 'rejected' ? 'not reviewed (the CI rejected it)' : unverdicted(s, 'not judged yet')} /></p>
             {s.issues.length > 0 && (
               <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
                 {s.issues.map((issue, i) => <li key={i} className="[overflow-wrap:anywhere]">{issue}</li>)}
@@ -214,7 +206,6 @@ export function LinkPanel({ runId, link, running, onOpenUnit }: {
   /** Opens a unit's own session (the co-lead's). */
   onOpenUnit(instance: string): void
 }) {
-  const holder = useSession(runId, link.holder)
   const [tab, setTab] = useState<Tab>('brief')
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -234,7 +225,7 @@ export function LinkPanel({ runId, link, running, onOpenUnit }: {
         <TabsList variant="line" className="h-9 w-full shrink-0 justify-start rounded-none border-b px-2">
           {TABS.map(([value, title]) => <TabsTrigger key={value} value={value} className="flex-none px-2.5 text-[12.5px]">{title}</TabsTrigger>)}
         </TabsList>
-        <TabsContent value="brief" className="min-h-0"><Brief link={link} holder={holder} /></TabsContent>
+        <TabsContent value="brief" className="min-h-0"><Brief runId={runId} link={link} /></TabsContent>
         <TabsContent value="coder" className="min-h-0"><Coder runId={runId} link={link} /></TabsContent>
         <TabsContent value="ci" className="min-h-0"><CI link={link} /></TabsContent>
         <TabsContent value="review" className="min-h-0"><Review link={link} onOpenUnit={onOpenUnit} /></TabsContent>

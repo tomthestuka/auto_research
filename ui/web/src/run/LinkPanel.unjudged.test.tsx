@@ -2,7 +2,6 @@
 // happened to a submission that will never be judged (the fold's `unjudged`, read from the ledger), never "not judged
 // yet" or "running"; its Brief tab reads the link's brief from the server's brief route (the holder's author_chain
 // call row on the ledger), so a holder whose turn was compacted still shows it, never "not in its session".
-// `test.fails` is Vitest's strict xfail: each fails on today's code, and its marker comes off once the row lands.
 import { screen, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { openRun } from '@/test/openRun'
@@ -20,7 +19,7 @@ const LINK = { id: LINK_ID, holder: 'analyst_lead', number: 2, tool: 'faraday_rm
   ] }
 const BRIEF = { proposed_tool_name: 'faraday_rm_fit', science_context: 'Faraday rotation rotates the angle.',
   expected_behavior: 'Fit the rotation measure.' }
-const routes = (brief: unknown) => [
+const routes = (brief: Record<string, unknown>) => [
   http.get('*/api/runs/r-live/links/:link/activity', () => HttpResponse.json({ link: LINK_ID, entries: [] })),
   http.get('*/api/runs/r-live/links/:link/brief', () => HttpResponse.json(brief)),
 ]
@@ -33,7 +32,7 @@ async function openLink() {
 }
 
 describe('small_defects row 1 — a submission never judged, and the brief from the ledger', () => {
-  test.fails('the Review tab names why a submission was never judged, from the ledger, never "not judged yet"', async () => {
+  test('the Review tab names why a submission was never judged, from the ledger, never "not judged yet"', async () => {
     server.use(...routes({ link: LINK_ID, call: 'c1', index: 1, brief: BRIEF }))
     const { user, panel } = await openLink()
     await user.click(within(panel).getByRole('tab', { name: 'Review' }))
@@ -44,7 +43,7 @@ describe('small_defects row 1 — a submission never judged, and the brief from 
     expect(text).not.toHaveTextContent('not judged yet')
   })
 
-  test.fails('the CI tab names a gate the stop cut, never "running"', async () => {
+  test('the CI tab names a gate the stop cut, never "running"', async () => {
     server.use(...routes({ link: LINK_ID, call: 'c1', index: 1, brief: BRIEF }))
     const { user, panel } = await openLink()
     await user.click(within(panel).getByRole('tab', { name: 'CI' }))
@@ -53,7 +52,7 @@ describe('small_defects row 1 — a submission never judged, and the brief from 
     expect(text).not.toHaveTextContent('running')
   })
 
-  test.fails('the Brief tab shows the brief the server reads from the holder\'s call, with no session holding it', async () => {
+  test('the Brief tab shows the brief the server reads from the holder\'s call, with no session holding it', async () => {
     server.use(...routes({ link: LINK_ID, call: 'c1', index: 1, brief: BRIEF }),
       http.get('*/api/runs/r-live/units/analyst_lead/session', () => HttpResponse.json({ reason: 'no such unit' }, { status: 404 })))
     const { panel } = await openLink()
@@ -61,7 +60,7 @@ describe('small_defects row 1 — a submission never judged, and the brief from 
     expect(within(panel).queryByText(/not in its session/)).not.toBeInTheDocument()
   })
 
-  test.fails('the Brief tab of a link no filing names says no author_chain call names it', async () => {
+  test('the Brief tab of a link no filing names says no author_chain call names it', async () => {
     server.use(...routes({ link: LINK_ID, call: null, index: null, brief: null }))
     const { panel } = await openLink()
     expect(await within(panel).findByText(/no author_chain call of analyst_lead names this link/i)).toBeInTheDocument()

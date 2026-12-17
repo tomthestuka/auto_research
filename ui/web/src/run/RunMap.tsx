@@ -2,9 +2,11 @@
 // top to bottom, each below its parent; the overseer as a small chip at the map's top left (it reviews every spawn and
 // holds no edge); a status legend listing the states the tree holds, with counts; a banner naming a state that is
 // not running, beside the chip. The unit whose question or report waits for the human is marked (`attention`); the
-// agent's panel is a pane of its own beside the map (`PanelSplit`), `beside` telling the fit so.
+// agent's panel is a pane of its own beside the map (`PanelSplit`), `beside` telling the fit so. A holder of two or
+// more coding links shows them as one group node (small_defects row 2), folded until a click or a selection inside
+// it expands it.
 import { Eye } from 'lucide-react'
-import { useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Cost } from '@/common/Cost'
 import { withHarness } from '@/common/harness'
 import { StatusDot, statusWords } from '@/common/StatusDot'
@@ -26,12 +28,61 @@ export const LINK_COLOUR: Record<LinkUpdate['status'], UnitStatus> = {
 export const linkNodeId = (id: string) => `link:${id}`
 export const linkLabel = (link: LinkUpdate) => `link ${link.number ?? '…'} · ${link.tool ?? '…'}`
 
-/** The tree's nodes and edges: units of kind `unit` and `colead`, and one node per coding link under its holder
- *  (`links`). A co-lead whose `link` names a link held hangs from that link's node, never from its holder (its
- *  `parent`, as production records it, is the holder); `asker`, the sender of the question or report that waits for
- *  the human (`openQuery`), is marked `attention`. */
-export function treeOf(units: UnitUpdate[], attended = true, asker: string | null = null, links: LinkUpdate[] = []): { nodes: MapNode[]; edges: MapEdge[] } {
-  const tree = units.filter((u) => u.kind === 'unit' || u.kind === 'colead')
+/** The group node of a holder's coding links (two or more): its id `links:<holder>`. */
+export const linkGroupId = (holder: string) => `links:${holder}`
+/** The order a group's second line counts its links' states in: the ended ones, then those at work. */
+const GROUP_ORDER: LinkUpdate['status'][] = ['committed', 'closed', 'stopped', 'failed', 'coding', 'checking', 'reviewing']
+/** A group's colour: its most active link's (at work, then failed, then stopped, then filed). */
+const GROUP_COLOUR: UnitStatus[] = ['working', 'failed', 'stopped', 'filed']
+
+/** The holders whose links are drawn as a group: those holding two or more. */
+function grouped(links: LinkUpdate[]): Map<string, LinkUpdate[]> {
+  const byHolder = new Map<string, LinkUpdate[]>()
+  for (const link of links) byHolder.set(link.holder, [...(byHolder.get(link.holder) ?? []), link])
+  return new Map([...byHolder].filter(([, held]) => held.length >= 2))
+}
+
+/** A holder's link group as a node: "<n> coding links", its links' states with counts ("9 committed, 1 closed") as its
+ *  second line, its spend their sum, its colour the most active link's. */
+function groupNode(holder: string, held: LinkUpdate[], expanded: boolean): MapNode {
+  const states = GROUP_ORDER.map((st) => [st, held.filter((l) => l.status === st).length] as const)
+    .filter(([, n]) => n > 0).map(([st, n]) => `${n} ${st}`).join(', ')
+  const costs = held.map((l) => l.cost_usd).filter((c): c is number => c != null)
+  const colours = new Set(held.map((l) => LINK_COLOUR[l.status]))
+  return {
+    id: linkGroupId(holder),
+    label: `${held.length} coding links`,
+    sublabel: states,
+    status: GROUP_COLOUR.find((c) => colours.has(c)) ?? 'filed',
+    linkStatus: states,
+    costUsd: costs.length > 0 ? costs.reduce((a, b) => a + b, 0) : undefined,
+    definition: 'link',
+    expanded,
+  }
+}
+
+/** The holder whose link group holds `selected` (a link's node, or a co-lead naming a link), else null. */
+export function groupHolding(selected: string | null, units: UnitUpdate[], links: LinkUpdate[]): string | null {
+  if (selected === null) return null
+  const groups = grouped(links)
+  const linkId = selected.startsWith('link:') ? selected.slice('link:'.length)
+    : units.find((u) => u.instance === selected && u.kind === 'colead')?.link
+  const holder = links.find((l) => l.id === linkId)?.holder
+  return holder !== undefined && groups.has(holder) ? holder : null
+}
+
+/** The tree's nodes and edges: units of kind `unit` and `colead`, and the coding links (`links`) under their holder:
+ *  one node per link for a holder of one; for a holder of two or more, one group node (`linkGroupId`), its links
+ *  and their co-leads hidden until the holder is in `expanded`, then hung from the group. A co-lead whose `link`
+ *  names a link held hangs from that link's node, never from its holder (its `parent`, as production records it, is
+ *  the holder); `asker`, the sender of the question or report that waits for the human (`openQuery`), is marked
+ *  `attention`. */
+export function treeOf(units: UnitUpdate[], attended = true, asker: string | null = null, links: LinkUpdate[] = [],
+  expanded: ReadonlySet<string> = new Set()): { nodes: MapNode[]; edges: MapEdge[] } {
+  const groups = grouped(links)
+  const folded = new Set(links.filter((l) => groups.has(l.holder) && !expanded.has(l.holder)).map((l) => l.id))
+  const shownLinks = links.filter((l) => !folded.has(l.id))
+  const tree = units.filter((u) => (u.kind === 'unit' || u.kind === 'colead') && !(u.kind === 'colead' && u.link && folded.has(u.link)))
   const unitNodes = tree.map((u): MapNode => ({
     id: u.instance,
     label: u.instance,
@@ -45,7 +96,7 @@ export function treeOf(units: UnitUpdate[], attended = true, asker: string | nul
     attention: asker !== null && u.instance === asker,
     since: u.since ?? null,
   }))
-  const linkNodes = links.map((link): MapNode => ({
+  const linkNodes = shownLinks.map((link): MapNode => ({
     id: linkNodeId(link.id),
     label: linkLabel(link),
     sublabel: [link.coder ? withHarness(link.coder, link.runtime) : null, link.toolkit].filter(Boolean).join(' · ') || undefined,
@@ -61,9 +112,13 @@ export function treeOf(units: UnitUpdate[], attended = true, asker: string | nul
       to: u.instance,
       kind: 'solid' as const,
     })),
-    ...links.map((link) => ({ from: link.holder, to: linkNodeId(link.id), kind: 'solid' as const })),
+    ...[...groups.keys()].map((holder) => ({ from: holder, to: linkGroupId(holder), kind: 'solid' as const })),
+    ...shownLinks.map((link) => ({
+      from: groups.has(link.holder) ? linkGroupId(link.holder) : link.holder, to: linkNodeId(link.id), kind: 'solid' as const,
+    })),
   ]
-  return { nodes: [...unitNodes, ...linkNodes], edges }
+  const groupNodes = [...groups].map(([holder, held]) => groupNode(holder, held, expanded.has(holder)))
+  return { nodes: [...unitNodes, ...groupNodes, ...linkNodes], edges }
 }
 
 /** The overseer as a small chip: its status dot, name and cost, a button opening its inspector (closing it while selected); what it
@@ -133,7 +188,7 @@ function Banner({ run }: { run: RunListItem }) {
 export function RunMap({ run, units, links = [], selected, onSelect, asker = null, beside = false }: {
   run: RunListItem
   units: UnitUpdate[]
-  /** The coding links the stream sent: one node each. */
+  /** The coding links the stream sent: one node each, or a group node per holder of two or more. */
   links?: LinkUpdate[]
   selected: string | null
   onSelect(id: string | null): void
@@ -144,17 +199,36 @@ export function RunMap({ run, units, links = [], selected, onSelect, asker = nul
 }) {
   const live = run.state === 'running'
   const attended = run.attended !== false && run.channel !== 'none'
-  const { nodes, edges } = useMemo(() => treeOf(units, attended, asker, links), [units, attended, asker, links])
+  // the holders whose link group is expanded: a click on the group toggles it; a selection inside a folded group (a
+  // link through the URL, its co-lead through the inspector or palette) expands it once, when it lands there
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const inside = groupHolding(selected, units, links)
+  const [landed, setLanded] = useState<string | null>(null)
+  if (inside !== landed) {
+    setLanded(inside)
+    if (inside !== null && !expanded.has(inside)) setExpanded(new Set([...expanded, inside]))
+  }
+  const choose = useCallback((id: string | null) => {
+    if (id === null || !id.startsWith('links:')) return onSelect(id)
+    const holder = id.slice('links:'.length)
+    setExpanded((was) => {
+      const next = new Set(was)
+      if (!next.delete(holder)) next.add(holder)
+      return next
+    })
+  }, [onSelect])
+  const { nodes, edges } = useMemo(() => treeOf(units, attended, asker, links, expanded), [units, attended, asker, links, expanded])
   const overseer = units.find((u) => u.kind === 'overseer')
+  // the legend counts the run's units, those a folded group hides included
   const counts = useMemo(() => {
     const n: Partial<Record<UnitStatus, number>> = {}
-    for (const node of nodes) if (node.status && !node.linkStatus) n[node.status] = (n[node.status] ?? 0) + 1
+    for (const u of units) if (u.kind === 'unit' || u.kind === 'colead') n[u.status] = (n[u.status] ?? 0) + 1
     return n
-  }, [nodes])
+  }, [units])
   const shown = STATUSES.filter((st) => counts[st])
   return (
     <div className="relative h-full min-w-0 flex-1 bg-canvas">
-      <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={onSelect} label="Team map" live={live} beside={beside} />
+      <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={choose} label="Team map" live={live} beside={beside} />
       {/* top: the overseer chip at the left, the banner centred in the room beside it */}
       <div className="pointer-events-none absolute top-3 right-3 left-3 z-10 flex items-start gap-3">
         {overseer && (

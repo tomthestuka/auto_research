@@ -24,6 +24,9 @@ export interface MapNode {
   /** A coding link's own status in words (coding, checking, reviewing, committed, closed, stopped, failed): the
    *  card and the node's name say it where a unit's say `status`, which maps it onto the colour (`treeOf`). */
   linkStatus?: string
+  /** A run's group of coding links (`treeOf`): whether its links are shown. A node that has it is a disclosure (its
+   *  `aria-expanded`), never selected. */
+  expanded?: boolean
   /** When a run's unit entered its status (ISO): the card's time in state. */
   since?: string | null
 }

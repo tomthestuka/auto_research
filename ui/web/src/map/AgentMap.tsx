@@ -101,7 +101,8 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
     role: 'button',
     tabIndex: 0,
     'aria-label': nodeName(node),
-    'aria-pressed': selected,
+    // a link group is a disclosure: it expands, it is never selected
+    ...(node.expanded === undefined ? { 'aria-pressed': selected } : { 'aria-expanded': node.expanded }),
     'data-status': status,
     onClick: select,
     onKeyDown: (event) => {

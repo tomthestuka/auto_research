@@ -1,7 +1,7 @@
 // Contract C, one typed call per endpoint (row F). URLs are absolute, built on window.location.origin.
 import { useAuth } from '@/store/auth'
 import type {
-  AnnounceBody, AnswerBody, Channel, DesignSchemas, Launched, LinkActivity, Models, Problem, RunListItem, SteerBody, StatusBody,
+  AnnounceBody, AnswerBody, Channel, DesignSchemas, Launched, LinkActivity, LinkBrief, Models, Problem, RunListItem, SteerBody, StatusBody,
   TalkReply, Templates, Topology, UnitSession,
 } from '@/types/api'
 import type { DesignCheck, DesignLaunch } from '@/types/view'
@@ -65,6 +65,10 @@ export async function getSession(runId: string, instance: string): Promise<UnitS
  *  ledger sequence. The link id holds a `/` and a `#`: it is encoded whole. */
 export async function getLinkActivity(runId: string, link: string, after?: number): Promise<LinkActivity> {
   return get(`/api/runs/${seg(runId)}/links/${seg(link)}/activity${after === undefined ? '' : `?after=${after}`}`)
+}
+/** A link's brief as its holder filed it, read from the holder's author_chain call row; 404 → ApiError (no such link). */
+export async function getLinkBrief(runId: string, link: string): Promise<LinkBrief> {
+  return get(`/api/runs/${seg(runId)}/links/${seg(link)}/brief`)
 }
 /** 201 → {run_id}; 409 → ApiError whose body is a `Duplicate`; 422 → ApiError whose body is `Problems`. */
 export async function launchRun(body: DesignLaunch): Promise<Launched> { return post('/api/runs', body) }

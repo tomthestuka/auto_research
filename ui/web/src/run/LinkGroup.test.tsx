@@ -2,7 +2,6 @@
 // row): a holder's coding links fold into one group node, "<n> coding links", its second line the links' states
 // with counts, its spend their sum; folded by default; a click expands it into the per-link nodes (each with its
 // co-lead) and a second click folds it back; a selection inside a folded group (the URL, the palette) expands it.
-// `test.fails` is Vitest's strict xfail: each fails on today's code, and its marker comes off once the row lands.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import type { LinkUpdate, UnitUpdate } from '@/types/api'
@@ -22,7 +21,7 @@ const colead = (n: number): UnitUpdate => ({ ...f.unitById('analyst_lead_l1_cole
 const GROUP = /^3 coding links/
 
 describe('small_defects row 2 — a holder\'s coding links fold into one group node', () => {
-  test.fails('treeOf: a holder with several links draws one group node under it, the links folded away', () => {
+  test('treeOf: a holder with several links draws one group node under it, the links folded away', () => {
     const units = f.units.filter((u) => u.kind !== 'colead').concat([colead(1), colead(2), colead(3)])
     const { nodes, edges } = treeOf(units, true, null, LINKS)
     const group = nodes.find((n) => n.label.startsWith('3 coding links'))
@@ -40,7 +39,7 @@ describe('small_defects row 2 — a holder\'s coding links fold into one group n
     expect(nodes.some((n) => /coding links/.test(n.label))).toBe(false)
   })
 
-  test.fails('the map shows the folded group; a click expands it into the links with their co-leads, a second folds it back', async () => {
+  test('the map shows the folded group; a click expands it into the links with their co-leads, a second folds it back', async () => {
     server.use(http.get('*/api/runs/r-live/links/:link/activity', () => HttpResponse.json({ link: '', entries: [] })))
     const { user, conn } = await openRun('/runs/r-live')
     let seq = 300

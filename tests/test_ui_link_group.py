@@ -50,7 +50,6 @@ def _ten_links(path) -> None:
     _off_thread(_write, path, lines)
 
 
-@pytest.mark.xfail(strict=True, reason="small_defects row 2: a holder's coding links fold into one group node")
 @pytest.mark.parametrize("width,height", [(1440, 900), (1024, 768)])
 def test_a_holders_ten_links_fold_into_one_group_and_every_node_reads(width, height, tmp_path, monkeypatch, browser):
     """Folded: one group node "10 coding links" saying "9 committed, 1 closed", no link node, and every node drawn at
