@@ -561,7 +561,7 @@ def test_a_product_whose_committing_call_was_flagged_never_becomes_current(env, 
             older, _ = await w.product(subject, b"one", n=0)
             newer, _ = await w.product(subject, b"two", n=1)
         async with await env.admin() as conn:
-            assert await catalog.stamp_flags(conn, newer, [flag], "run/analyst_worker_0:r1") == 1
+            assert await catalog.stamp_flags(conn, newer, [flag], "run/analyst_worker_0:r1", 1) == 1
         report = await reconcile.reconcile(env.store, run="t-flagged")
         assert {older, newer} <= set(report.verified)
         assert (await _current(env, subject))["recipe_hash"] == older
@@ -577,7 +577,7 @@ def test_a_stamp_after_promotion_takes_the_pointer_back_and_the_runtime_never_mo
         await reconcile.reconcile(env.store, run="t-late-1")
         assert (await _current(env, subject))["recipe_hash"] == newer
         async with reconcile.reconciler_session(env.store, run="t-late-stamp") as conn:  # as the runtime stamps
-            await catalog.stamp_flags(conn, newer, ["failed"], "run/analyst_worker_0:r9")
+            await catalog.stamp_flags(conn, newer, ["failed"], "run/analyst_worker_0:r9", 1)
         # The stamp took the pointer off it: no earlier qualifying product was ever current, so none.
         assert (await _current(env, subject))["recipe_hash"] is None
         await reconcile.reconcile(env.store, run="t-late-2")  # the next pass promotes the unflagged one
@@ -607,7 +607,7 @@ def test_a_flag_the_human_cleared_no_longer_blocks_promotion(env):
             older, _ = await w.product(subject, b"one", n=0)
             newer, _ = await w.product(subject, b"two", n=1)
         async with reconcile.reconciler_session(env.store, run="t-clear-stamp") as conn:
-            await catalog.stamp_flags(conn, newer, ["failed"], "run/analyst_worker_0:r4")
+            await catalog.stamp_flags(conn, newer, ["failed"], "run/analyst_worker_0:r4", 1)
         await reconcile.reconcile(env.store, run="t-clear-1")
         assert (await _current(env, subject))["recipe_hash"] == older
         async with await env.admin() as conn:  # the human sets its own login's password
@@ -616,7 +616,7 @@ def test_a_flag_the_human_cleared_no_longer_blocks_promotion(env):
 
         async with await psycopg.AsyncConnection.connect(_human_dsn(env.store, "human secret"), autocommit=True) as conn:
             await catalog.clear_flag(conn, newer, "failed", "exit 1 after a good commit")
-            assert await catalog.live_flags(conn, newer) == set()
+            assert await catalog.live_flags(conn, newer, 1) == set()
         await reconcile.reconcile(env.store, run="t-clear-2")
         assert (await _current(env, subject))["recipe_hash"] == newer
     asyncio.run(go())
@@ -630,11 +630,58 @@ def test_a_product_made_from_a_flagged_product_never_becomes_current(env):
             parent, made = await w.product(_subject(), b"parent", n=1)
             child, _ = await w.product(subject, b"child", n=2, inputs=[made])
         async with await env.admin() as conn:
-            await catalog.stamp_flags(conn, parent, ["unverified"], "run/analyst_worker_0:r3")
+            await catalog.stamp_flags(conn, parent, ["unverified"], "run/analyst_worker_0:r3", 1)
         await reconcile.reconcile(env.store, run="t-ancestor")
         assert (await _current(env, subject))["recipe_hash"] == plain
     asyncio.run(go())
 
+
+
+def test_a_product_whose_failed_generations_were_stamped_becomes_current_at_the_generation_that_committed(env):
+    """Step 7: acquire gave up twice (generations 1 and 2, each stamped ``failed`` by the runtime), then a
+    third generation committed; the reconciler verifies and promotes it. Each failed generation keeps its
+    stamp."""
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            h = await w.claim(subject)
+            for receipt, generation in (("run/acquire:r46", 1), ("run/acquire:r47", 2)):
+                await w.fail(h, "the archive answered 404")
+                async with reconcile.reconciler_session(env.store, run=f"t-s7-{generation}") as conn:
+                    await catalog.stamp_flags(conn, h, ["failed"], receipt, generation)
+                assert await w.claim(subject) == h
+            obj = w.put(h, b"generation 3")
+            await w.commit(h, [obj, w.finish(h, [obj])])
+        report = await reconcile.reconcile(env.store, run="t-s7")
+        assert h in report.verified
+        assert (await _current(env, subject))["recipe_hash"] == h
+        async with await env.admin() as conn:
+            assert [await catalog.live_flags(conn, h, g) for g in (1, 2, 3)] == [{"failed"}, {"failed"}, set()]
+    asyncio.run(go())
+
+
+def test_a_product_made_from_a_flagged_generation_never_becomes_current_after_its_parent_is_made_again(env):
+    """Guard (flag_generation; fails today only on the stamp's generation argument): the child's recipe input is the parent's flagged generation 1; the parent,
+    retired by a unit and made again cleanly at generation 2, does not lend the child its clean flags."""
+    from auto_research.store import retire as store_retire
+
+    async def go():
+        subject, parent_subject = _subject(), _subject()
+        async with Producer(env) as w:
+            plain, _ = await w.product(subject, b"one", n=0)
+            parent, made = await w.product(parent_subject, b"parent", n=1)
+            async with reconcile.reconciler_session(env.store, run="t-gen-parent") as conn:
+                await catalog.stamp_flags(conn, parent, ["failed"], "run/analyst_worker_0:r5", 1)
+            child, _ = await w.product(subject, b"child", n=2, inputs=[made])
+            async with reconcile.reconciler_session(env.store, run="t-gen-retire") as conn:
+                await store_retire.retire_product(env.store, parent, "frees space", conn=conn,
+                                                  unit={"run": "t-gen-retire", "instance": "reviewer"})
+            assert await w.claim(parent_subject, n=1) == parent  # made again: generation 2
+            again = w.put(parent, b"parent again")
+            await w.commit(parent, [again, w.finish(parent, [again])])
+        await reconcile.reconcile(env.store, run="t-gen-ancestor")
+        assert (await _current(env, subject))["recipe_hash"] == plain
+    asyncio.run(go())
 
 def test_two_buckets_sharing_a_subject_keep_their_own_pointers(env):
     async def go():
@@ -714,7 +761,7 @@ def test_a_demotion_by_the_admin_fallback_does_not_block_re_promotion(env):
         await reconcile.reconcile(env.store, run="t-fallback")
         assert (await _current(env, subject))["recipe_hash"] == newer
         async with await env.admin() as admin:
-            await catalog.stamp_flags(admin, newer, ["failed"], "run/analyst_worker_0:r7")
+            await catalog.stamp_flags(admin, newer, ["failed"], "run/analyst_worker_0:r7", 1)
         pointer = await _current(env, subject)
         assert (pointer["recipe_hash"], pointer["moved_by"], pointer["human_override"]) == (
             None, env.store.catalog.admin_user, False)
@@ -736,11 +783,11 @@ def test_a_demotion_is_never_a_human_override(env, who):
         human = await _human(env)  # sets the human's password
         try:
             if who == "the human's own session":
-                await catalog.stamp_flags(human, newer, ["failed"], "run/analyst_worker_0:r8")
+                await catalog.stamp_flags(human, newer, ["failed"], "run/analyst_worker_0:r8", 1)
             else:
                 async with await env.admin() as admin:
                     await admin.execute(f"SET SESSION AUTHORIZATION {catalog.HUMAN_ROLE}")
-                    await catalog.stamp_flags(admin, newer, ["failed"], "run/analyst_worker_0:r8")
+                    await catalog.stamp_flags(admin, newer, ["failed"], "run/analyst_worker_0:r8", 1)
         finally:
             await human.close()
         pointer = await _current(env, subject)
@@ -1232,7 +1279,7 @@ def test_a_retired_current_product_hands_its_pointer_to_the_newest_qualifying_ot
             stray = w.put(newest, b"a stray upload", name="stray.dat")  # no row records it
         await reconcile.reconcile(env.store, run="t-retire")
         async with reconcile.reconciler_session(env.store, run="t-retire") as conn:
-            await catalog.stamp_flags(conn, flagged, ["failed"], "run/analyst_worker_0:r9")
+            await catalog.stamp_flags(conn, flagged, ["failed"], "run/analyst_worker_0:r9", 1)
         assert (await _current(env, subject))["recipe_hash"] == newest
         return subject, older, newest, obj, stray
     subject, older, newest, obj, stray = asyncio.run(setup())
@@ -1460,7 +1507,7 @@ def test_the_catalog_moves_a_retired_pointer_only_onto_a_verified_unflagged_othe
             newer, _ = await w.product(subject, b"newer", n=1)
         await reconcile.reconcile(env.store, run="t-retire-sql")
         async with reconcile.reconciler_session(env.store, run="t-retire-sql") as conn:
-            await catalog.stamp_flags(conn, flagged, ["unverified"], "run/analyst_worker_0:r2")
+            await catalog.stamp_flags(conn, flagged, ["unverified"], "run/analyst_worker_0:r2", 1)
         pointer = await _current(env, subject)
         assert pointer["recipe_hash"] == newer
         async with await _human(env) as human:
@@ -1546,7 +1593,7 @@ def test_a_replacement_flagged_after_it_was_chosen_is_chosen_again(env, tmp_path
         chosen.append(best["recipe_hash"])
         if len(chosen) == 1:  # another session stamps it between the choice and the retire
             async with reconcile.reconciler_session(env.store, run="t-retire-again") as rc:
-                await catalog.stamp_flags(rc, best["recipe_hash"], ["unverified"], "run/analyst_worker_0:r5")
+                await catalog.stamp_flags(rc, best["recipe_hash"], ["unverified"], "run/analyst_worker_0:r5", 1)
         return best
 
     monkeypatch.setattr(reconcile, "_newest_qualifying", flagged_after_choice)

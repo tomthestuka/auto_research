@@ -452,12 +452,13 @@ def test_a_producer_can_abort_another_units_upload_and_no_stored_byte_is_lost(st
     assert admin.get_object(Bucket="ixpe", Key="k/a.txt", VersionId=version)["Body"].read() == b"a"
 
 
-#: The catalog functions each role class may run (``catalog.sql``, ``catalog_2.sql`` grants); every
+#: The catalog functions each role class may run (``catalog.sql`` to ``catalog_4.sql`` grants); every
 #: other function in the schema is refused it.
 _MAY_RUN = {
-    "reader": {"recipe_hash"},
-    "producer": {"recipe_hash", "claim", "commit", "fail"},
-    "reconciler": {"recipe_hash", "verify", "adopt_orphan", "move_current", "flag", "record_check", "stamp_flags"},
+    "reader": {"recipe_hash", "generation_at"},
+    "producer": {"recipe_hash", "generation_at", "claim", "commit", "fail"},
+    "reconciler": {"recipe_hash", "generation_at", "verify", "adopt_orphan", "move_current", "flag", "record_check",
+                   "stamp_flags"},
 }
 
 

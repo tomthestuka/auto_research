@@ -23,7 +23,9 @@ change to the call, and its reads are the call's pinned ``record`` arguments. Th
 assumption is the runtime's today (a unit's loop runs its calls in turn); the bracket's lock makes it
 explicit, so two overlapping calls of one unit queue instead of sharing a window. A process that
 outlives its call (a killed tool's child) writes into the next call's window: the reconciler's sweep
-(item S6) is the check for that.
+(item S6) is the check for that. A claim does not outlive the call that opened it: at each call's open
+and close the unit's catalog login gives up every claim it still holds (``StoreRecords._release``), so
+a call the sandbox killed before its helper's own ``fail`` ran leaves no live claim a retry would renew.
 
 Server-specific code is the access-log reader (``versitygw`` writes AWS's server-access-log format);
 everything else uses the S3 contract only.
@@ -57,6 +59,8 @@ READ_OPS = frozenset({"s3_GetObject"})
 _SUMMARY_MAX = 12
 #: Chunk size for hashing a version's bytes.
 _CHUNK = 1 << 20
+#: The reason a call's close records when it gives up a claim the call left held (``catalog.fail``).
+RELEASE_REASON = "the call that claimed it ended without a commit"
 
 _PREFIX = re.compile(r"^(\S+) (\S+) \[[^\]]*\] (\S+) (\S+) (\S+) (\S+) (.*)$")
 _URI = re.compile(r" (/\S*) (\d{3}) ")
@@ -270,10 +274,11 @@ class RetiredText(str):
     text a caller passes on as written."""
 
 
-#: The versions a catalog records, retired or not (``object`` ∪ ``retired_object``): a version's product
-#: and its lineage are read here, so a retired ancestor's flags still reach a reader.
-_RECORDED = ("(SELECT store, bucket, key, version_id, recipe_hash FROM catalog.object UNION ALL "
-             "SELECT store, bucket, key, version_id, recipe_hash FROM catalog.retired_object)")
+#: The versions a catalog records, retired or not (``object`` ∪ ``retired_object``), each with the
+#: generation of the production that recorded it: a version's product and its lineage are read here, so
+#: a retired ancestor's flags still reach a reader.
+_RECORDED = ("(SELECT store, bucket, key, version_id, recipe_hash, generation FROM catalog.object UNION ALL "
+             "SELECT store, bucket, key, version_id, recipe_hash, generation FROM catalog.retired_object)")
 
 
 class StoreRecords:
@@ -283,10 +288,14 @@ class StoreRecords:
     (:func:`writable_area`); ``stores``: the declared stores (default: ``store.config.stores()``);
     ``reconciler``: the runtime's own reconciler login (``store.keys.Credentials``, its ``store`` and
     ``dsn()``), through which this view reads that store's catalog and stamps flags; a store without
-    one is read with the admin role (a test, the CLI)."""
+    one is read with the admin role (a test, the CLI); ``producer``: the unit's own catalog login
+    (``store.keys.Credentials``) when it is a producer, through which each call's open and close give
+    up the claims an ended call left held (:meth:`_release`); a view built without one (a reader, the
+    CLI, a test that builds the view by hand) releases nothing."""
 
     def __init__(self, *, agent: str, run: str, writable: Iterable[Area] = (),
-                 stores: Sequence[Any] | None = None, reconciler: Any | None = None) -> None:
+                 stores: Sequence[Any] | None = None, reconciler: Any | None = None,
+                 producer: Any | None = None) -> None:
         from auto_research.store import config
 
         self.agent, self.run = agent, run
@@ -300,7 +309,7 @@ class StoreRecords:
         self._clients_lock = threading.Lock()
         self._lock: asyncio.Lock | None = None
         self._keys: dict[str, set[str]] = {}  # the unit's keys per store, as last read from the catalog
-        self.reconciler = reconciler
+        self.reconciler, self.producer = reconciler, producer
         #: stamps that failed, retried with the next one: (store, objects, flags, receipt, window)
         self._unstamped: list[tuple] = []
 
@@ -481,6 +490,18 @@ class StoreRecords:
             except OSError as exc:
                 raise StoreRecordError(f"the store {s.name}'s access log could not be read before the call "
                                        f"({exc.strerror or exc}); state the store fault in your report") from exc
+        if self.producer is not None:
+            # a claim the login holds now is an ended call's (one call at a time): given up before this
+            # call can renew it, and before the window opens, so no call's window holds the fail
+            name = self.producer.store
+            try:
+                self._release()
+            except StoreUnreachable as exc:
+                raise StoreUnreachable(f"the catalog of store {name} did not answer before a call ({exc})") from exc
+            except Exception as exc:  # noqa: BLE001 — a refusal it answered: the call does not run
+                raise StoreRecordError(f"the catalog of store {name} refused to give up the claims an earlier "
+                                       f"call left held ({type(exc).__name__}); state the store fault in your "
+                                       "report") from exc
         return _Ticket(listings, offsets, self._last_events())
 
     def _end(self, ticket: _Ticket, io: CallIO, declared: frozenset[str], given: list[Mapping[str, str]]) -> None:
@@ -490,6 +511,45 @@ class StoreRecords:
             self._record_reads(io, windows, given)
         except Exception as exc:  # noqa: BLE001 — recording never ends the call; it marks what it lost
             io.unverified(f"the store records after the call could not be read ({type(exc).__name__}: {exc})")
+        if self.producer is not None:
+            try:
+                self._release()
+            except Exception as exc:  # noqa: BLE001 — kept: the next call's close gives the claims up
+                io.notes.append(f"the claims this call left held in the store {self.producer.store}'s catalog "
+                                f"could not be given up yet ({type(exc).__name__}: {exc}); the runtime gives "
+                                "them up after the next call")
+
+    def _release(self) -> None:
+        """Give up, as the unit's own login, every product of its store still ``claimed`` by it
+        (``catalog.fail``, :data:`RELEASE_REASON`). The unit runs one call at a time (the bracket's lock),
+        so every claim its login holds at a call's open or close belongs to an ended call: one the sandbox
+        killed before its helper's own ``fail`` ran, one an earlier close could not give up, or one a run
+        that died left (the first call after its resume). A fail refused because the product is no longer
+        claimed or no longer this login's (a commit that landed first, a takeover) is skipped; any other
+        refusal raises, and a catalog that does not answer raises :class:`StoreUnreachable`."""
+        import psycopg
+
+        from auto_research.store import catalog
+
+        login = self.producer.principal  # the login that runs the fail: its claims only
+        with catalog.connect(self.producer.dsn(), autocommit=True,
+                             options="-c statement_timeout=10000") as conn:
+            try:
+                held = [row[0] for row in conn.execute(
+                    "SELECT recipe_hash FROM catalog.product WHERE state = 'claimed' AND owner = %s "
+                    "ORDER BY recipe_hash", (login,)).fetchall()]
+                for recipe_hash in held:
+                    try:
+                        conn.execute("SELECT catalog.fail(%s, %s)", (recipe_hash, RELEASE_REASON))
+                    except (psycopg.errors.InvalidParameterValue, psycopg.errors.InsufficientPrivilege):
+                        still = conn.execute("SELECT state, owner FROM catalog.product WHERE recipe_hash = %s",
+                                             (recipe_hash,)).fetchone()
+                        if still is not None and tuple(still) == ("claimed", login):
+                            raise
+            except psycopg.OperationalError as exc:
+                if conn.broken:  # psycopg's own signal: the server stopped answering
+                    raise StoreUnreachable(f"the catalog of store {self.producer.store} stopped answering") from exc
+                raise
 
     def _catalog(self, store: str) -> Any:
         """An autocommit connection to ``store``'s catalog through :meth:`_dsn` (``catalog.connect``)."""
@@ -508,12 +568,14 @@ class StoreRecords:
     def stamp_flags(self, writes: Sequence[StoreObject], own: Iterable[str], receipt: str,
                     window: tuple[dict[str, int], dict[str, int]] | None = None,
                     carried: Iterable[str] = ()) -> list[str]:
-        """Stamp a call's flags on every product it made (``catalog.stamp_flags``, the receipt named
-        ``<run>/<handle>``), so a later run reading it carries them and the reconciler never promotes
-        it: the products recording its ``writes`` (catalog ``object`` rows), and every product this
-        unit's catalog login claimed, committed or failed during the call (``window``, the bracket's;
-        ``catalog.event``), which catches a product stored but never committed (adopted later) and
-        writes the bracket could not attribute.
+        """Stamp a call's flags on every production it made (``catalog.stamp_flags``, the receipt named
+        ``<run>/<handle>``), so a later run reading what it made carries them and the reconciler never
+        promotes it: the product and generation recording each of its ``writes`` (catalog ``object``
+        rows), and every product this unit's catalog login claimed, committed or failed during the call
+        (``window``, the bracket's; ``catalog.event``), at the generation its claim named then
+        (``catalog.generation_at``), which catches a product stored but never committed (adopted later),
+        a production given up, and writes the bracket could not attribute. A stamp retried after a later
+        call therefore still names the generation this call made.
 
         ``own``: the flags the call earned itself, always stamped. ``carried``: the flags its receipt
         carries from its inputs and parents; each product gets those its recipe inputs do not already
@@ -542,24 +604,25 @@ class StoreRecords:
     def _stamp(self, store: str, objects: list[StoreObject], own: list[str], carried: list[str], named: str,
                window: tuple[dict[str, int], dict[str, int]] | None) -> None:
         with self._catalog(store) as conn:
-            hashes = {row[0] for o in objects for row in conn.execute(
-                f"SELECT recipe_hash FROM {_RECORDED} r WHERE store = %s AND bucket = %s AND key = %s "
+            made = {(row[0], row[1]) for o in objects for row in conn.execute(
+                f"SELECT recipe_hash, generation FROM {_RECORDED} r WHERE store = %s AND bucket = %s AND key = %s "
                 "AND version_id = %s", (o.store, o.bucket, o.key, o.version_id)).fetchall()}
             if window is not None and store in window[0] and store in window[1]:
                 # a window the catalog did not close (it did not answer after the call) is searched for
                 # nothing: open-ended, it would reach the next call's events; the objects still name products
-                hashes |= {row[0] for row in conn.execute(
-                    "SELECT DISTINCT recipe_hash FROM catalog.event WHERE actor = %s AND recipe_hash IS NOT NULL "
-                    "AND action = ANY(%s) AND id > %s AND id <= %s",
+                made |= {(row[0], row[1]) for row in conn.execute(
+                    "SELECT DISTINCT recipe_hash, catalog.generation_at(recipe_hash, id) FROM catalog.event "
+                    "WHERE actor = %s AND recipe_hash IS NOT NULL AND action = ANY(%s) AND id > %s AND id <= %s",
                     (self.agent, list(WINDOW_ACTIONS), window[0][store], window[1][store])).fetchall()}
             recipes = {h: (conn.execute("SELECT recipe FROM catalog.product WHERE recipe_hash = %s",
-                                        (h,)).fetchone() or [{}])[0] for h in hashes}
-        for recipe_hash in sorted(hashes):
+                                        (h,)).fetchone() or [{}])[0] for h, _generation in made}
+        for recipe_hash, generation in sorted(made):
             marks = set(own) | (set(carried) - (self._derivable(recipes[recipe_hash]) if carried else set()))
             if not marks:
                 continue
             with self._catalog(store) as conn:
-                conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, sorted(marks), named))
+                conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, %s)",
+                             (recipe_hash, sorted(marks), named, generation))
 
     def _derivable(self, recipe: Mapping[str, Any]) -> set[str]:
         """The flags a product's recipe inputs yield through ancestry, as a reader of it derives them."""
@@ -575,25 +638,26 @@ class StoreRecords:
 
     def _lineage_flags(self, store: str, obj: tuple[str, str, str]) -> tuple[set[str], str | None]:
         """The flags a version read carries from the catalog: those live (stamped, not cleared by the
-        human, ``catalog.live_flag``) on the product that
-        recorded it and on every product its recipe's inputs came from, transitively; ``synthetic``
-        when any of them wrote or read in a synthetic bucket; ``unverified`` when one of them failed
-        the reconciler's check (state ``failed`` or ``nondeterministic``). ``(flags, the product
-        named, or None)``."""
+        human, ``catalog.live_flag``) on the production (product and generation) that recorded it and
+        on every production that recorded a version its recipe's inputs name, transitively;
+        ``synthetic`` when any of those products wrote or read in a synthetic bucket; ``unverified``
+        when one of them failed the reconciler's check (state ``failed`` or ``nondeterministic``).
+        ``(flags, the product named, or None)``."""
         bucket, key, version = obj
         with self._catalog(store) as conn:
             rows = conn.execute(
-                "WITH RECURSIVE lineage(recipe_hash) AS ("
-                f" SELECT o.recipe_hash FROM {_RECORDED} o"
+                "WITH RECURSIVE lineage(recipe_hash, generation) AS ("
+                f" SELECT o.recipe_hash, o.generation FROM {_RECORDED} o"
                 "  WHERE o.store = %s AND o.bucket = %s AND o.key = %s AND o.version_id = %s"
                 " UNION"
-                " SELECT o.recipe_hash FROM lineage l JOIN catalog.product p ON p.recipe_hash = l.recipe_hash"
+                " SELECT o.recipe_hash, o.generation FROM lineage l"
+                "  JOIN catalog.product p ON p.recipe_hash = l.recipe_hash"
                 "  CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.recipe->'inputs', '[]'::jsonb)) i"
                 f"  JOIN {_RECORDED} o ON o.store = i->>'store' AND o.bucket = i->>'bucket'"
                 "   AND o.key = i->>'key' AND o.version_id = i->>'version_id')"
                 " SELECT p.recipe_hash, p.state, p.recipe,"
                 "  (SELECT coalesce(array_agg(DISTINCT f.flag), '{}') FROM catalog.live_flag f"
-                "    WHERE f.recipe_hash = p.recipe_hash),"
+                "    WHERE f.recipe_hash = l.recipe_hash AND f.generation = l.generation),"
                 f"  (SELECT coalesce(array_agg(DISTINCT o.store || '/' || o.bucket), '{{}}') FROM {_RECORDED} o"
                 "    WHERE o.recipe_hash = p.recipe_hash)"
                 " FROM lineage l JOIN catalog.product p ON p.recipe_hash = l.recipe_hash",

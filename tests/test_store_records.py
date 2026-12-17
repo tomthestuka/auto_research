@@ -61,7 +61,10 @@ MANIFEST = {
               "args_schema": {"type": "object", "required": ["subject"],
                               "properties": {"src": RECORD, "aux": RECORD, "subject": {"kind": "setting"},
                                              "fail": {"kind": "setting", "default": False},
-                                             "commit": {"kind": "setting", "default": True}}}},
+                                             "commit": {"kind": "setting", "default": True},
+                                             "give_up": {"kind": "setting", "default": False},
+                                             "retry_in_call": {"kind": "setting", "default": False},
+                                             "abandon": {"kind": "setting", "default": False}}}},
     OPEN: {"module": "demo_utils.lib", "fn": "open_path", "description": "Open a file by path.",
            "args_schema": {"type": "object", "required": ["where"], "properties": {"where": {"kind": "path"}}}},
 }
@@ -185,8 +188,17 @@ class World:
                   "settings": {}, "inputs": inputs}
         with psycopg.connect(self.credentials.dsn(), autocommit=True) as conn:
             claim = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]
+            if args.get("abandon"):  # killed mid-download (a timeout): nothing stored, its own fail never runs
+                return {"exit_code": 1, "stdout": "", "stderr": "killed: the call timed out"}
+            if args.get("give_up"):  # gives its claim up before storing anything (the archive answered 404)
+                conn.execute("SELECT catalog.fail(%s, %s)", (claim["recipe_hash"], "the archive answered 404"))
+                return {"exit_code": 1, "stdout": "", "stderr": "the archive answered 404"}
+            if args.get("retry_in_call"):  # gives its first claim up and retries in the same call
+                conn.execute("SELECT catalog.fail(%s, %s)", (claim["recipe_hash"], "the archive answered 404"))
+                claim = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]
             body = f"product of {args['subject']}".encode()
-            key = f"k/{args['subject']}/{claim['recipe_hash'][:8]}/out.dat"
+            folder = claim["recipe_hash"][:8] + (f".{claim['generation']}" if claim["generation"] > 1 else "")
+            key = f"k/{args['subject']}/{folder}/out.dat"  # each production its own folder (storelib's layout)
             for r in inputs + ([args["aux"]] if args.get("aux") else []):  # `aux`: read, never a recipe input
                 self.mine.get_object(Bucket=r["bucket"], Key=r["key"], VersionId=r["version_id"])["Body"].read()
             version = self.mine.put_object(Bucket="data", Key=key, Body=body, IfNoneMatch="*")["VersionId"]
@@ -195,7 +207,7 @@ class World:
             conn.execute("SELECT catalog.commit(%s, %s, %s, %s)", (claim["recipe_hash"], Jsonb([{
                 "store": "db", "bucket": "data", "key": key, "version_id": version, "sha256": sha(body),
                 "size": len(body)}]), "0" * 40, "fp"))
-        return {"exit_code": 1 if args.get("fail") else 0, "stdout": key}
+        return {"exit_code": 1 if args.get("fail") or args.get("retry_in_call") else 0, "stdout": key}
 
     def later_run(self, tmp_path, name="later"):
         """A later run reading the same store: a fresh receipt store (no in-run writer to link)."""
@@ -548,7 +560,7 @@ def test_an_ancestors_flag_reaches_a_reader_through_the_recipe(world, tmp_path):
         import psycopg
 
         async with await psycopg.AsyncConnection.connect(world.reconciler.dsn(), autocommit=True) as conn:
-            return await catalog.stamp_flags(conn, _product_of(world, made.key), ["unverified"], "later/finding")
+            return await catalog.stamp_flags(conn, _product_of(world, made.key), ["unverified"], "later/finding", 1)
 
     assert asyncio.run(stamp()) == 1
     world.later_run(tmp_path)
@@ -563,33 +575,35 @@ def test_only_the_reconciler_stamps_and_a_stamp_is_checked(world):
     recipe_hash = _product_of(world, receipt.writes[0].key)
     with psycopg.connect(world.credentials.dsn(), autocommit=True) as conn:  # the unit's producer login
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed"], "r/x"))
+            conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed"], "r/x"))
     with psycopg.connect(world.reconciler.dsn(), autocommit=True) as conn:
-        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed", "failed"], "r/x")
+        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed", "failed"], "r/x")
                             ).fetchone()[0] == 1
-        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed"], "r/x")
+        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed"], "r/x")
                             ).fetchone()[0] == 0  # once per (product, flag, receipt)
         for flags, receipt, said in ((["fine"], "r/x", "flags are one or more"), ([], "r/x", "flags are one or more"),
                                      (["failed"], "", "name the receipt")):
             with pytest.raises(psycopg.errors.InvalidParameterValue, match=said):
-                conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, flags, receipt))
+                conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, flags, receipt))
         with pytest.raises(psycopg.errors.InvalidParameterValue, match="no product"):
-            conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", ("0" * 64, ["failed"], "r/x"))
+            conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", ("0" * 64, ["failed"], "r/x"))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM catalog.product_flag")
 
 
 def test_a_product_stored_but_never_committed_is_stamped_through_its_claim(world):
     """A tool that dies between its PUT and its commit: no object row records the write, but the
-    unit's claim in the call's window names the product, so a later adoption inherits the flag."""
+    unit's claim in the call's window names the product, so its generation is stamped; the call's end
+    gives the claim up (G3), at the same generation, its stamp unchanged."""
     _out, receipt = world.call(PRODUCE, {"subject": "s25", "commit": False})
     assert "failed" in receipt.flags
     import psycopg
 
     with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
-        (recipe_hash, state), = conn.execute(
-            "SELECT recipe_hash, state FROM catalog.product WHERE recipe->>'subject' = 's25'").fetchall()
-    assert state == "claimed" and [f["flag"] for f in _flags_of(world, recipe_hash)] == ["failed"]
+        (recipe_hash, state, generation), = conn.execute(
+            "SELECT recipe_hash, state, generation FROM catalog.product WHERE recipe->>'subject' = 's25'").fetchall()
+    assert (state, generation) == ("failed", 1)
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [("failed", 1)]
 
 
 def test_a_calls_claim_is_found_by_its_event_id_whatever_its_recorded_time(world, monkeypatch):
@@ -615,7 +629,7 @@ def test_a_calls_claim_is_found_by_its_event_id_whatever_its_recorded_time(world
     with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
         (recipe_hash, state), = conn.execute(
             "SELECT recipe_hash, state FROM catalog.product WHERE recipe->>'subject' = 's25b'").fetchall()
-    assert state == "claimed" and [f["flag"] for f in _flags_of(world, recipe_hash)] == ["failed"]
+    assert state == "failed" and [f["flag"] for f in _flags_of(world, recipe_hash)] == ["failed"]  # given up (G3)
 
 
 def test_a_retried_claim_that_dies_before_its_commit_is_stamped_through_it(world):
@@ -633,7 +647,8 @@ def test_a_retried_claim_that_dies_before_its_commit_is_stamped_through_it(world
     with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
         assert conn.execute("SELECT count(*) FROM catalog.event WHERE recipe_hash = %s AND action = 'claim.retry'",
                             (h,)).fetchone()[0] == 1
-    assert [f["flag"] for f in _flags_of(world, h)] == ["failed"]
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, h)] == [("failed", 2)]
+    assert _state_of(world, h) == "failed"  # the call's end gave its claim up (G3), at generation 2
 
 
 @pytest.mark.parametrize("silent_at_close", [True, False], ids=["unclosed", "closed"])
@@ -745,7 +760,7 @@ def test_the_human_clears_a_flag_and_readers_stop_carrying_it_and_the_runtime_ca
     with pytest.raises(SystemExit):
         main(["clear-flag", "--store", "db", "--recipe", recipe_hash, "--flag", "failed", "--reason", "  ", *pw])
     with psycopg.connect(world.reconciler.dsn(), autocommit=True) as conn:  # a second receipt's stamp
-        conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed"], "run-2/analyst_worker_1:r2"))
+        conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed"], "run-2/analyst_worker_1:r2"))
     capsys.readouterr()
     main(["clear-flag", "--store", "db", "--recipe", recipe_hash, "--flag", "failed",
           "--reason", "the tool exited 1 after a good commit", *pw])
@@ -760,10 +775,10 @@ def test_the_human_clears_a_flag_and_readers_stop_carrying_it_and_the_runtime_ca
     assert reader.flags == []
     with psycopg.connect(world.reconciler.dsn(), autocommit=True) as conn:
         # A retry of a stamp already cleared adds nothing; a stamp from another receipt is live again.
-        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)",
+        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)",
                             (recipe_hash, ["failed"], f"{RUN}/{made.handle}")).fetchone()[0] == 0
         assert conn.execute("SELECT flag FROM catalog.live_flag WHERE recipe_hash = %s", (recipe_hash,)).fetchall() == []
-        conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed"], "run-3/analyst_worker_0:r1"))
+        conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed"], "run-3/analyst_worker_0:r1"))
         assert conn.execute("SELECT flag FROM catalog.live_flag WHERE recipe_hash = %s",
                             (recipe_hash,)).fetchall() == [("failed",)]
 
@@ -943,7 +958,7 @@ def test_a_retired_ancestors_flag_still_reaches_a_reader_through_the_recipe(worl
         import psycopg
 
         async with await psycopg.AsyncConnection.connect(world.reconciler.dsn(), autocommit=True) as conn:
-            return await catalog.stamp_flags(conn, _product_of(world, made.key), ["unverified"], "later/finding")
+            return await catalog.stamp_flags(conn, _product_of(world, made.key), ["unverified"], "later/finding", 1)
 
     ancestor = _product_of(world, made.key)
     assert asyncio.run(stamp()) == 1
@@ -952,6 +967,235 @@ def test_a_retired_ancestors_flag_still_reaches_a_reader_through_the_recipe(worl
     _out, reader = world.call(READ, {"src": _record(second.writes[0])})
     assert reader.flags == ["unverified"]
 
+
+# -- a flag counts at the generation it was stamped at (module flag_generation) --------------------
+
+def _subject_product(world, subject: str) -> str:
+    import psycopg
+
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
+        return conn.execute("SELECT recipe_hash FROM catalog.product WHERE recipe->>'subject' = %s",
+                            (subject,)).fetchone()[0]
+
+
+def test_s7_two_failed_generations_leave_the_third_that_committed_clean(world, tmp_path):
+    """Step 7 (2026-12-17): acquire gave up twice (the archive answered 404, nothing stored), each call
+    stamped ``failed`` through its claim; a third generation committed. A later read of it, and of a
+    product made from it, carries no flag; each failed generation keeps its own stamp."""
+    for _ in range(2):
+        _out, gave_up = world.call(PRODUCE, {"subject": "s7", "give_up": True})
+        assert gave_up.flags == ["failed"] and gave_up.writes == []
+    _out, made = world.call(PRODUCE, {"subject": "s7"})
+    assert made.flags == []
+    (obj,) = made.writes
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert reader.flags == []
+    _out, child = world.call(PRODUCE, {"subject": "s7-child", "src": _record(obj)})
+    assert child.flags == []
+    world.later_run(tmp_path, "after-child")
+    _out, child_reader = world.call(READ, {"src": _record(child.writes[0])})
+    assert child_reader.flags == []
+    recipe_hash = _product_of(world, obj.key)
+    assert [(f["action"], f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [
+        ("stamp", "failed", 1), ("stamp", "failed", 2)]
+
+
+def test_an_orphan_adopted_at_its_failed_generation_still_carries_the_flag(world, tmp_path):
+    """Guard (flag_generation): a production that stored its bytes and died before its commit is stamped
+    ``failed`` through its claim, at that generation; the reconciler adopting the orphan records it at
+    the same generation (``adopt_orphan`` checks it), so a read of the adopted bytes carries the flag.
+    Generation 2 (review F2): the first production gave up outside any call, so nothing is stamped on
+    generation 1 and an adopted row recorded at any other generation would read clean. The runtime dies
+    at the call's close before it gives the claim up (G3), which leaves the claim to adoption."""
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    recipe = {"kind": "k", "subject": "s7-orphan", "tool": PRODUCE, "algorithm_version": "1", "settings": {},
+              "inputs": []}
+    with psycopg.connect(world.credentials.dsn(), autocommit=True) as conn:  # an earlier attempt gave up
+        h = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]["recipe_hash"]
+        conn.execute("SELECT catalog.fail(%s, %s)", (h, "an earlier attempt"))
+    with pytest.MonkeyPatch.context() as runtime_died:
+        _release_fails_at_the_first_close(runtime_died, "the runtime died before the release")
+        _out, died = world.call(PRODUCE, {"subject": "s7-orphan", "commit": False})
+    assert "failed" in died.flags and _state_of(world, h) == "claimed"
+    (obj,) = died.writes
+    recipe_hash = _subject_product(world, "s7-orphan")
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:  # the lease runs out (the clock)
+        owner = conn.execute("UPDATE catalog.product SET lease_until = clock_timestamp() - interval '1 second' "
+                             "WHERE recipe_hash = %s RETURNING owner", (recipe_hash,)).fetchone()[0]
+    body = b"product of s7-orphan"
+
+    async def adopt():
+        async with await psycopg.AsyncConnection.connect(world.reconciler.dsn(), autocommit=True) as conn:
+            return await catalog.adopt_orphan(
+                conn, recipe_hash, [{**_record(obj), "sha256": sha(body), "size": len(body)}],
+                toolkit_commit="0" * 40, env_fingerprint="fp", producer=owner, reason="an orphan", generation=2)
+
+    assert asyncio.run(adopt())["status"] == "committed"
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [("failed", 2)]
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert "failed" in reader.flags
+
+
+def test_a_call_that_gives_up_and_retries_stamps_both_generations_it_made(world):
+    """Review F2: one call's window holds two productions of one recipe (it gave the first up and
+    retried); the call failed, so its flag is stamped on each generation it made."""
+    _out, made = world.call(PRODUCE, {"subject": "s7-twice", "retry_in_call": True})
+    assert "failed" in made.flags
+    recipe_hash = _product_of(world, made.writes[0].key)
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [("failed", 1), ("failed", 2)]
+
+
+def _parent_made_again(world):
+    """A parent committed by a call that then failed (``failed`` stamped at generation 1), a child made
+    from that version, the parent retired by a unit and made again cleanly at generation 2."""
+    _out, first = world.call(PRODUCE, {"subject": "s7-parent", "fail": True})
+    (parent,) = first.writes
+    _out, child = world.call(PRODUCE, {"subject": "s7-kid", "src": _record(parent)})
+    _unit_retire(world, _product_of(world, parent.key))
+    _out, again = world.call(PRODUCE, {"subject": "s7-parent"})
+    assert again.flags == []
+    return child.writes[0], again.writes[0]
+
+
+def test_a_flagged_generations_descendant_keeps_the_flag_after_the_ancestor_is_made_again(world, tmp_path):
+    """Guard (flag_generation): a child made from the parent's flagged generation carries that
+    generation's flag through its recipe input, whatever generation the parent is at now."""
+    child, _again = _parent_made_again(world)
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(child)})
+    assert "failed" in reader.flags
+
+
+def test_a_product_made_again_after_a_flagged_generation_reads_clean(world, tmp_path):
+    """The parent's new generation was made by a clean call: a read of it carries nothing of the
+    flagged generation a unit retired."""
+    _child, again = _parent_made_again(world)
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(again)})
+    assert reader.flags == []
+
+
+def test_a_stamp_delayed_past_the_retry_lands_on_the_generation_that_failed(world, monkeypatch, tmp_path):
+    """A failed call's stamp that cannot reach the catalog is retried after the next call; when that call
+    is the retry that committed, the delayed stamp still names the generation that failed (the call's own
+    window), so the retry's bytes read clean."""
+    from auto_research.store import records as records_module
+
+    original, calls = records_module.StoreRecords._stamp, []
+
+    def flaky(self, *args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise OSError("catalog away")
+        return original(self, *args)
+
+    monkeypatch.setattr(records_module.StoreRecords, "_stamp", flaky)
+    out, gave_up = world.call(PRODUCE, {"subject": "s7-late", "give_up": True})
+    assert "could not be stamped" in out.text
+    _out, made = world.call(PRODUCE, {"subject": "s7-late"})  # the retry commits; the pending stamp lands here
+    (obj,) = made.writes
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert reader.flags == []
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, _product_of(world, obj.key))] == [("failed", 1)]
+
+
+
+# -- a claim does not outlive the call that opened it (flag_generation G3) ------------------------
+
+def _events_of(world, recipe_hash: str) -> list[tuple]:
+    import psycopg
+
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
+        return [tuple(r) for r in conn.execute(
+            "SELECT action, actor, detail->>'reason' FROM catalog.event WHERE recipe_hash = %s ORDER BY id",
+            (recipe_hash,)).fetchall()]
+
+
+def test_a_claim_left_live_by_a_killed_call_is_given_up_so_the_retry_reads_clean(world, tmp_path):
+    """Step 7 by renewal (review F1): a call killed mid-download leaves its claim live (the helper's own
+    fail never runs) and its ``failed`` stamped on that generation. Left live, the retry within the lease
+    renews the same generation, so its clean commit reads ``failed``. The call's end gives the claim up
+    as the unit's own login, so the retry is a new generation and reads clean."""
+    _out, killed = world.call(PRODUCE, {"subject": "s7-renew", "abandon": True})
+    assert killed.flags == ["failed"] and killed.writes == []
+    _out, made = world.call(PRODUCE, {"subject": "s7-renew"})
+    (obj,) = made.writes
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert reader.flags == []
+    recipe_hash = _product_of(world, obj.key)
+    actions = _events_of(world, recipe_hash)
+    assert ("fail", world.credentials.principal, "the call that claimed it ended without a commit") in actions
+    assert [a for a, *_ in actions if a.startswith("claim")] == ["claim", "claim.retry"]
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [("failed", 1)]
+
+
+def test_a_call_that_committed_leaves_its_product_committed(world):
+    """Guard (G3): only a claim still held is given up; a call that committed, and one that committed and
+    then exited 1, leave their products committed with no fail event."""
+    for subject, args in (("s7-kept", {}), ("s7-kept-exit", {"fail": True})):
+        _out, made = world.call(PRODUCE, {"subject": subject, **args})
+        recipe_hash = _product_of(world, made.writes[0].key)
+        assert _state_of(world, recipe_hash) == "committed"
+        assert "fail" not in [a for a, *_ in _events_of(world, recipe_hash)]
+
+
+def _release_fails_at_the_first_close(patcher, why: str = "catalog away") -> None:
+    """Production's ``StoreRecords._release``, except at the first call's close (its second run: the
+    first is that call's open), where it raises once: the catalog away, or the runtime dead, then."""
+    from auto_research.store import records as records_module
+
+    original, runs = records_module.StoreRecords._release, []
+
+    def fails_once(self):
+        runs.append(1)
+        if len(runs) == 2:
+            raise OSError(why)
+        return original(self)
+
+    patcher.setattr(records_module.StoreRecords, "_release", fails_once)
+
+
+def test_a_release_the_catalog_cannot_record_is_retried_after_the_next_call(world, monkeypatch):
+    """A claim the catalog could not give up at the call's end is named in the call's text and given up
+    by the unit's next call, never dropped."""
+    _release_fails_at_the_first_close(monkeypatch)
+    out, _killed = world.call(PRODUCE, {"subject": "s7-away", "abandon": True})
+    assert "could not be given up" in out.text
+    recipe_hash = _subject_product(world, "s7-away")
+    assert _state_of(world, recipe_hash) == "claimed"
+    world.call(PRODUCE, {"subject": "s7-away-next"})
+    assert _state_of(world, recipe_hash) == "failed"
+
+
+def test_a_retry_after_a_release_the_catalog_could_not_record_reads_clean(world, monkeypatch, tmp_path):
+    """Review F1: the catalog is away at a killed call's close, and the unit's next call is the retry.
+    The next call's open gives the claim up before the call runs, so the retry is a new generation
+    (never a renewal of the failed one) and a later read of what it made is clean."""
+    _release_fails_at_the_first_close(monkeypatch)
+    out, killed = world.call(PRODUCE, {"subject": "s7-away-retry", "abandon": True})
+    assert "could not be given up" in out.text and killed.flags == ["failed"]
+    _out, made = world.call(PRODUCE, {"subject": "s7-away-retry"})
+    (obj,) = made.writes
+    recipe_hash = _product_of(world, obj.key)
+    assert [a for a, *_ in _events_of(world, recipe_hash) if a.startswith("claim")] == ["claim", "claim.retry"]
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert reader.flags == []
+
+
+def test_another_units_live_claim_outlasts_this_units_call(world):
+    """Review F4: the release gives up only the claims of the unit's own login; another unit's claim,
+    live while this unit's call runs, is still ``claimed`` after the call closes."""
+    theirs = _being_made(world, "s7-theirs")
+    _out, made = world.call(PRODUCE, {"subject": "s7-mine"})
+    assert made.writes and _state_of(world, theirs) == "claimed"
+    assert "fail" not in [a for a, *_ in _events_of(world, theirs)]
 
 # -- the tool set (RT3) ----------------------------------------------------------------------------
 
@@ -994,14 +1238,6 @@ class _Reviewer:
         return [row for row in rows if row.get("event") == event]
 
 
-def _recipe_hash(world, recipe: dict) -> str:
-    import psycopg
-    from psycopg.types.json import Jsonb
-
-    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
-        return conn.execute("SELECT catalog.recipe_hash(%s)", (Jsonb(recipe),)).fetchone()[0]
-
-
 def _ingested(world, subject: str, body: bytes) -> str:
     """A product as the human's ingest records it (provenance ``human-ingest``, its tool no toolkit's)."""
     import psycopg
@@ -1026,6 +1262,18 @@ def _state_of(world, recipe_hash: str) -> str:
         return conn.execute("SELECT state FROM catalog.product WHERE recipe_hash = %s", (recipe_hash,)).fetchone()[0]
 
 
+def _being_made(world, subject: str, src: dict | None = None) -> str:
+    """The recipe ``PRODUCE`` claims for ``subject``, claimed by another unit whose call is still running:
+    a live claim between this unit's calls (its own would be given up at its next call's close, G3)."""
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    recipe = {"kind": "k", "subject": subject, "tool": PRODUCE, "algorithm_version": "1", "settings": {},
+              "inputs": [src] if src else []}
+    with psycopg.connect(_issued(world.store, "analyst_worker_2").dsn(), autocommit=True) as conn:
+        return conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]["recipe_hash"]
+
+
 def test_store_space_shows_free_space_and_each_product_largest_first_with_why_it_stays(world, tmp_path, monkeypatch):
     """User ruling (2026-11-30): the reviewer sees the free disk space and the products' sizes; each line
     says whether the product may be retired or why it stays (an unfinished run reads it, it cannot be
@@ -1035,11 +1283,9 @@ def test_store_space_shows_free_space_and_each_product_largest_first_with_why_it
     reviewer = _Reviewer(world, tmp_path, monkeypatch)
     _out, free = world.call(PRODUCE, {"subject": "s60"})
     _out, used = world.call(PRODUCE, {"subject": "s61"})
-    world.call(PRODUCE, {"subject": "s62", "commit": False})  # its claim stays live: being made
+    making = _being_made(world, "s62")
     ingested = _ingested(world, "s63", b"x" * 4096)
     run_ledger(reviewer.runtime_dir, "run-open", reads=[used.writes[0]])
-    making = _recipe_hash(world, {"kind": "k", "subject": "s62", "tool": PRODUCE, "algorithm_version": "1",
-                                  "settings": {}, "inputs": []})
     lines = reviewer.text("store_space", {"store": "db"}).splitlines()
     assert re.match(r"store db: [\d.]+ GiB free of [\d.]+ GiB on the disk holding its data; a storing call "
                     r"is refused under 10 GiB \(store_min_free_gib\)", lines[0]), lines[0]
@@ -1099,13 +1345,11 @@ def test_retire_product_refuses_by_rule_and_records_each_refusal(world, tmp_path
     _out, old = world.call(PRODUCE, {"subject": "s84"})
     _out, parent = world.call(PRODUCE, {"subject": "s85"})
     _out, child = world.call(PRODUCE, {"subject": "s86", "src": _record(parent.writes[0])})
-    world.call(PRODUCE, {"subject": "s87", "commit": False})
+    making = _being_made(world, "s87")
     ingested = _ingested(world, "s88", b"raw")
     run_ledger(reviewer.runtime_dir, "run-open", reads=[read.writes[0], descendant.writes[0]])
     run_ledger(reviewer.runtime_dir, "run-paused", reads=[stopped.writes[0]], end="stopped")
     run_ledger(reviewer.runtime_dir, "run-ancient", reads=[old.writes[0]], ledger_format=1)
-    making = _recipe_hash(world, {"kind": "k", "subject": "s87", "tool": PRODUCE, "algorithm_version": "1",
-                                  "settings": {}, "inputs": []})
     h = {name: _product_of(world, obj.writes[0].key) for name, obj in (
         ("read", read), ("ancestor", ancestor), ("stopped", stopped), ("old", old), ("parent", parent),
         ("child", child))}
@@ -1138,13 +1382,6 @@ def _line_of(lines: list[str], recipe_hash: str) -> str:
     return next(line for line in lines if line.startswith(recipe_hash[:12]))
 
 
-def _subject_hash(world, subject: str) -> str:
-    import psycopg
-
-    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
-        return conn.execute("SELECT recipe_hash FROM catalog.product WHERE subject = %s", (subject,)).fetchone()[0]
-
-
 def test_a_product_the_reconciler_found_nondeterministic_is_kept_and_its_retire_refused(world, tmp_path, monkeypatch):
     """Review F3: a unit's retire would let ``claim`` make a nondeterministic recipe again, bypassing the
     human's decision; ``store_space`` shows it kept and ``retire_product`` refuses it (``not_reproducible``)."""
@@ -1171,9 +1408,8 @@ def test_a_product_a_live_claim_is_made_from_is_kept_and_its_retire_refused(worl
     reviewer = _Reviewer(world, tmp_path, monkeypatch)
     _out, raw = world.call(PRODUCE, {"subject": "s110"})
     _out, reduced = world.call(PRODUCE, {"subject": "s111", "src": _record(raw.writes[0])})
-    world.call(PRODUCE, {"subject": "s112", "src": _record(reduced.writes[0]), "commit": False})  # being made
     _out, free = world.call(PRODUCE, {"subject": "s113"})
-    making = _subject_hash(world, "s112")
+    making = _being_made(world, "s112", _record(reduced.writes[0]))
     hashes = {name: _product_of(world, made.writes[0].key) for name, made in (
         ("raw", raw), ("reduced", reduced), ("free", free))}
     lines = reviewer.text("store_space", {"store": "db"}).splitlines()

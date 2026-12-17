@@ -284,7 +284,7 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
 ```
 - **Roles** are cluster-wide NOLOGIN groups:
   - `owner` owns the schema, every table and every function;
-  - `reader` has SELECT on every table;
+  - `reader` has SELECT on every table and EXECUTE on recipe_hash / generation_at;
   - `producer` = reader + EXECUTE on claim / commit / fail;
   - `reconciler` = reader + EXECUTE on verify / adopt_orphan / move_current / flag / record_check / stamp_flags,
     and on retire / retire_done, which it may run only for a unit (`unit` given; `_as_reconciler`, module retire).
@@ -302,7 +302,7 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
   | `claimed` with an expired lease | the same owner claims again | `claimed` (restart; generation + 1) |
   | `claimed` with an expired lease | another agent claims | `claimed` (takeover; generation + 1) |
   | `claimed` | its owner commits | `committed` |
-  | `claimed` | its owner fails it | `failed` or `nondeterministic` |
+  | `claimed` | its owner fails it (the helper on an exception; the runtime, as the unit's own login, at the close of the call that claimed it or the open of the unit's next call, `records.RELEASE_REASON`) | `failed` or `nondeterministic` |
   | `failed` with no objects | claim | `claimed` (retry; generation + 1) |
   | `committed` or `verified` | the reconciler's verify | `verified`, `failed` or `nondeterministic` |
   | `claimed` with an expired lease | adopt_orphan | `committed` |
@@ -326,11 +326,17 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
   - The toolkit commit and the environment fingerprint are provenance, given at commit. They are never part of identity.
 - **Append-only:** object, retired_object, current_history, event, object_check and product_flag refuse UPDATE, DELETE and TRUNCATE by trigger, for every role, with one exception: a retire moves its product's `object` rows into `retired_object` (coordinator's call C1, every retire, the human's too). `object`'s triggers (`object_change`, per row and per statement) let a DELETE through only while `catalog.retire` names the product it retires in the transaction-local setting `catalog.retiring`, and only for a row of that product, already `retired`, that `retired_object` holds. So a reader of `object` (the toolkit's `data_catalog`, `_objects`, `claim`'s `reuse`, the reconciler) sees only versions the store holds, and `retired_object` keeps every retired version with its `retire` event's id.
 - **Schema versions** (`catalog.sql` version 1, `catalog_2.sql` version 2: the retired product;
-  `catalog_3.sql` version 3: a unit's retire, `retired_object`, the reproduce claim). A fresh install runs
-  all three and records version 3; an older catalog gets each upgrade past its version, in one transaction
+  `catalog_3.sql` version 3: a unit's retire, `retired_object`, the reproduce claim; `catalog_4.sql` version 4:
+  a flag, an object row and a retired row record their generation). A fresh install runs
+  all four and records version 4; an older catalog gets each upgrade past its version, in one transaction
   under an advisory lock, recording each version it passes (`apply_schema`; `launch.start` applies it on a
   set that already serves too, so the next launch upgrades a running catalog). The version-3 upgrade moves
   the rows of every product retired under version 2 into `retired_object` under its latest `retire` event.
+  The version-4 upgrade gives each existing row its generation from the events that wrote it
+  (`generation_at`): a stamp, its earliest `stamp_flags` event naming its receipt and flag; an object row,
+  its product's latest `commit` or `adopt_orphan`; a retired row, the latest one before its `retire` event.
+  The append-only row triggers are disabled for that backfill only, inside the transaction; a row no event
+  explains stops the upgrade (coordinator's call C2: its generation is never guessed).
   `check_schema` refuses an older catalog, naming `start` as the upgrade. `catalog.claim` lives in
   `catalog_3.sql` (replacing `catalog_2.sql`'s, which answers every retired recipe `retired`), with
   `_retire_deleted(hash)` (whether a `retire.deleted` event follows the latest retire), which `retire_done`
@@ -361,30 +367,31 @@ only the new versions (the retired ones are in `retired_object`).
 |---|---|
 | `catalog.verify(hash, outcome DEFAULT 'verified', reason DEFAULT NULL) → {status, recipe_hash}` | Only for a product that is committed or verified. Outcomes other than `verified` need a reason. |
 | `catalog.adopt_orphan(hash, objects, toolkit_commit, env_fingerprint, producer, reason, generation) → {status: committed, …}` | Only for an expired claim (a producer's `fail` is final), at that generation (checked under the row lock). `producer` must equal the claim's owner. |
-| `catalog.move_current(bucket, kind, subject, hash, expected_seq, reason) → {status: moved \| mismatch, current: row \| null}` | Only for a verified product of that (bucket, kind, subject). A reason is required. Onto a product carrying a live flag (`live_flag`) only the human's own login moves it (`_as_human`); the reconciler and the runtime's superuser are refused (22023). `moved_by` is the authenticated login. |
+| `catalog.move_current(bucket, kind, subject, hash, expected_seq, reason) → {status: moved \| mismatch, current: row \| null}` | Only for a verified product of that (bucket, kind, subject). A reason is required. Onto a product carrying a live flag on its own generation (`live_flag` at `product.generation`) only the human's own login moves it (`_as_human`); the reconciler and the runtime's superuser are refused (22023). `moved_by` is the authenticated login. |
 | `catalog.flag(action, hash, detail jsonb) → boolean` | Logs the reconciler's finding as event `flag.<action>` (S6). Idempotent: an identical flag (action, hash, detail) already logged is not logged again, and the call returns false. Refuses an action that is not lower-case words joined by dots, or a detail that is not an object (22023). |
 | `catalog.record_check(store, bucket, key, version_id, size, mtime, sha256) → void` | Records that the reconciler hashed this version at this size and LastModified (`object_check`, S6). |
-| `catalog.stamp_flags(hash, flags text[], receipt) → integer` | Stamps a call receipt's flags (`failed`, `synthetic`, `undeclared_write`, `unverified`) on a product that call made (`product_flag`, S5): locks the product `FOR UPDATE`, one row per new (product, flag, receipt) and one `stamp_flags` event; a current product is demoted (`_demote`, as `verify` does). Returns how many were new. Refuses an unknown product, an empty or unknown flag list, an empty receipt (22023). |
-| `catalog.clear_flag(hash, flag, reason) → {flag, receipts}` | The human's own login only (`_as_human`: the login that authenticated, `system_user`, is a non-superuser member of owner and is the session user, so `SET SESSION AUTHORIZATION` by the runtime's superuser is refused; no class holds EXECUTE, so the reconciler, producer and reader logins are refused too; 42501); the clear row records the authenticated login: appends a `cleared` row with the reason and a `clear_flag` event naming every receipt whose stamp it covers (each stamp since the last clear). Refuses a blank reason, an unknown product, and a flag not live on the product (22023). Leaves the pointer alone: the next pass may promote the product. |
+| `catalog.stamp_flags(hash, flags text[], receipt, generation integer) → integer` | Stamps a call receipt's flags (`failed`, `synthetic`, `undeclared_write`, `unverified`) on production `generation` of a product that call made (`product_flag`, S5): locks the product `FOR UPDATE`, one row per new (product, generation, flag, receipt) and one `stamp_flags` event (flags, receipt, generation); a current product is demoted (`_demote`, as `verify` does) only when `generation` is the product's own: a late stamp on an earlier production leaves the pointer. Returns how many were new. Refuses an unknown product, a generation NULL or outside 1 to `product.generation` (the message names "generation"), an empty or unknown flag list, an empty receipt (22023). The three-argument form is gone (version 4). |
+| `catalog.generation_at(hash, event bigint) → integer` | The generation the latest claim event of `hash` at or before event id `event` names (`claim` → 1; `claim.retry`, `.takeover`, `.restart`, `.reproduce`, `.renew` → its `detail.generation`), NULL when no claim precedes it. EXECUTE for `reader` (so every class); the stamper reads a call's window with it and the version-4 upgrade backfills with it. |
+| `catalog.clear_flag(hash, flag, reason) → {flag, receipts}` | The human's own login only (`_as_human`: the login that authenticated, `system_user`, is a non-superuser member of owner and is the session user, so `SET SESSION AUTHORIZATION` by the runtime's superuser is refused; no class holds EXECUTE, so the reconciler, producer and reader logins are refused too; 42501); the clear row records the authenticated login: appends a `cleared` row (no generation) with the reason and a `clear_flag` event naming every receipt whose stamp it covers (each stamp since the last clear, whatever generation it names: main's ruling, a clear covers the flag on every generation up to now). Refuses a blank reason, an unknown product, and a flag live on no generation of the product (22023). Leaves the pointer alone: the next pass may promote the product. |
 
 **SQL: retiring** (the human's own login with no `unit`; the runtime's reconciler login, for a unit, with one).
 
 | Function | Returns, and refusals |
 |---|---|
-| `catalog.retire(hash, reason, replacement, expected_seq, unit jsonb DEFAULT NULL) → {status: retired \| mismatch, recipe_hash, previous_state, objects, pointer, by}` | The caller (`_retire_caller`): `unit` NULL, the human's own login only (`_as_human`, 42501 "… is not the human's own login"); `unit` given, a login in `reconciler` only (`_as_reconciler`: authenticated, not a superuser, not impersonated; 42501 "… is not the runtime's reconciler login"), `unit` exactly `{run, instance}`, non-empty strings (22023). State `retired`, `product.reason` the reason, one `retire` event (actor the calling login; reason, previous state, every object, the pointer move, `by`: the unit or null), and the product's `object` rows moved into `retired_object` under that event, in the same transaction. When the product is current, its pointer moves to `replacement` (compared-and-swapped on `expected_seq`; a mismatch changes nothing), one history row and one `move_current` event (its reason naming the human or `<instance> of run <run>`), `human_override` false; `replacement` must be a verified, unflagged other product of that (bucket, kind, subject), or NULL. Refuses a blank reason, an unknown product, a live claim (an expired one may be retired: a late commit, fail or adopt needs `claimed`), an already retired one, and, for a unit, a product the human ingested (`toolkit_commit` `human-ingest`, "ingested by the human") (22023). |
+| `catalog.retire(hash, reason, replacement, expected_seq, unit jsonb DEFAULT NULL) → {status: retired \| mismatch, recipe_hash, previous_state, objects, pointer, by}` | The caller (`_retire_caller`): `unit` NULL, the human's own login only (`_as_human`, 42501 "… is not the human's own login"); `unit` given, a login in `reconciler` only (`_as_reconciler`: authenticated, not a superuser, not impersonated; 42501 "… is not the runtime's reconciler login"), `unit` exactly `{run, instance}`, non-empty strings (22023). State `retired`, `product.reason` the reason, one `retire` event (actor the calling login; reason, previous state, every object, the pointer move, `by`: the unit or null), and the product's `object` rows moved into `retired_object` under that event, in the same transaction. When the product is current, its pointer moves to `replacement` (compared-and-swapped on `expected_seq`; a mismatch changes nothing), one history row and one `move_current` event (its reason naming the human or `<instance> of run <run>`), `human_override` false; `replacement` must be a verified other product of that (bucket, kind, subject), unflagged on its own generation, or NULL. Refuses a blank reason, an unknown product, a live claim (an expired one may be retired: a late commit, fail or adopt needs `claimed`), an already retired one, and, for a unit, a product the human ingested (`toolkit_commit` `human-ingest`, "ingested by the human") (22023). |
 | `catalog.retire_done(hash, deleted jsonb, absent jsonb, unit jsonb DEFAULT NULL) → {status: deleted, …}` | The same caller rule; the caller's kind must be the one the latest `retire` names (`by` null: the human; a unit: a reconciler login with `unit`; 42501 otherwise). One `retire.deleted` event naming the versions deleted and those already gone. Refuses a product not retired, or whose deletion is already recorded after its latest `retire` (22023). |
 
 **Tables** (SELECT for `reader`):
 - `product` (… `generation`)
-- `object` (store, bucket, key, version_id, sha256, size, recipe_hash, created_by, created_at): the versions the store holds
-- `retired_object` (the same columns, plus `retire_event`: the `retire` event that moved the row; unique per version): every version a retire took out of `object`
+- `object` (store, bucket, key, version_id, sha256, size, recipe_hash, created_by, created_at, generation): the versions the store holds; `generation` (> 0) the production that recorded the version (`commit`, `adopt_orphan`: `_insert_objects` writes the product's generation)
+- `retired_object` (the same columns, plus `retire_event`: the `retire` event that moved the row; unique per version; `_move_retired` keeps the generation): every version a retire took out of `object`
 - `current`
 - `current_history` (both with `human_override`: a move by the human's own login, never a demotion)
 - `credential` (kind `s3` | `postgres`, key_id, agent, run, issued_at, revoked_at; at most one live row per key)
 - `event` (at, actor = session_user, action, recipe_hash, detail; indexed on (action, recipe_hash))
 - `object_check` (store, bucket, key, version_id, size, mtime, sha256, checked_by, checked_at): the reconciler's hashes; the latest row per version is the baseline of the cheap check
-- `product_flag` (recipe_hash, flag, action `stamp` | `cleared`, receipt `<run>/<handle>` (a stamp), reason (a clear), stamped_by, stamped_at; unique per (product, flag, receipt)): the history of the provenance marks a product carries from the calls that made it (S5) and the human's clears
-- view `live_flag` (recipe_hash, flag, receipt, stamped_by, stamped_at): per (product, flag), the latest row when it is a stamp: the flags that count, for readers and for promotion
+- `product_flag` (recipe_hash, flag, action `stamp` | `cleared`, receipt `<run>/<handle>` (a stamp), reason (a clear), stamped_by, stamped_at, generation (a stamp: the production it is for, ≥ 1; a clear: NULL); unique per (product, generation, flag, receipt)): the history of the provenance marks each production of a product carries from the calls that made it (S5) and the human's clears
+- view `live_flag` (recipe_hash, generation, flag, receipt, stamped_by, stamped_at): per (product, generation, flag), the latest stamp with no `cleared` row of that (product, flag) after it: the flags that count, for readers (at the generation that recorded the version read) and for promotion (at the product's own generation: `_demote`, `move_current`, `retire`'s replacement)
 - `schema_version`
 
 **Python** (`auto_research.store.catalog`). Every connection argument is a `psycopg.AsyncConnection` in autocommit mode.
@@ -498,15 +505,18 @@ and reads the store through its toolkit's tools; its view of the store's records
 `records.py`: what one unit's toolkit call read and wrote in a store, from the store's own records,
 never from the tool (plan `PLAN_0b_formal.md` S5; research `s3/write_events/SYNTHESIS.md`).
 ```
-StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per unit (units.wiring, S4)
+StoreRecords(agent=<principal>, run, writable=writable_area([...]), reconciler, producer)
+                                                       one per unit (units.wiring, S4)
   bracket(declared, given):  [unit lock: one call of a unit at a time]
     before  ListObjectVersions under each writable Area (admin client) · access-log size per store
+            release (producer only): every product still `claimed` by the unit's login → catalog.fail
     ...the call runs...
     after   ListObjectVersions again → new versions / delete markers / removed versions
             access log since the offset → lines by the unit's keys (catalog.credential: agent, run)
               GetObject ?versionId=…  → a pinned read          PutObject/Copy/CompleteMPU/Delete(s) →
                                                                 which listed changes are this call's
             every new version and every read hashed by the runtime (GET by version id, SHA-256)
+            release again (producer only)
   → CallIO(reads: [InputFile basis object], writes: [StoreObject], flags, notes)
 ```
 - **Attribution.** With an access log, a new version is the call's only when a successful
@@ -520,6 +530,32 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   `none` (remote) gives every listed change to the call, and its reads are the call's pinned
   `record` arguments. The unit's keys come from the catalog on every call with log lines; a failed
   query falls back to the keys an earlier query found; none known marks the call `unverified`.
+- **A claim does not outlive the call that opened it** (main's ruling, module flag_generation G3). The
+  helper claims, stores and commits within one tool call and gives its claim up on any exception, but a
+  call the sandbox kills (a timeout's SIGKILL) never runs that `fail`: its claim would stay live for its
+  lease (an hour) with the call's `failed` stamped on its generation, and a retry by the same unit within
+  the lease would renew that generation, so its clean commit would read `failed`. At each call's open
+  (after its listing, before the window opens and the call runs) and again at its close (after the window is read and the
+  call's records are taken), `_release` gives up, through the unit's own catalog login (`producer=`, the
+  unit's `store.keys.Credentials`, passed by `units.wiring.store_records` for a producer), every product
+  of its store still `claimed` by that login's principal (`catalog.fail`, reason `RELEASE_REASON`, "the
+  call that claimed it ended without a commit"; the connection bounded as the window's read is,
+  `statement_timeout` 10 s, which bounds a wait on the row lock too). The unit runs one call at a time (the bracket's lock), so
+  every claim its login holds at a call's open or close belongs to an ended call. A fail refused because
+  the product is no longer claimed or no longer this login's (a commit that landed first, a takeover) is
+  skipped. At the close, a catalog that does not answer, or refuses otherwise, leaves a note on the call's
+  text ("… could not be given up yet …"; the call is not marked `unverified` for it); the next call's open
+  gives the claim up before that call can renew it (review F1: a retry as the next call would otherwise
+  renew the failed generation). At the open the call does not run: `StoreUnreachable` when the catalog
+  did not answer, `StoreRecordError` for a refusal it answered. The fail events lie outside every call's
+  window, so no call's stamps read them. A view built without a producer login (a reader, the CLI, the CI
+  recorder, a test that builds the view by hand) releases nothing. Cost: a killed call's uploaded but
+  uncommitted bytes are never adopted (the product is `failed`, its folder flagged by the reconciler as an
+  orphan). A complete production a runtime left claimed when it died is adopted only when the run is not
+  resumed within the claim's lease: a resumed run's first call of that unit gives the claim up. Residuals:
+  the refused-fail skip is untested (it needs a race); a unit that ends with a release still pending
+  leaves the claim live until its lease ends, blocking other units' claims of that recipe, unless a
+  resume's first call covers it.
 - **Flags.** A write in a store the tool's manifest does not name in `writes` (`declared` False), a
   removed version, or a mutating log line the listing does not show → `undeclared_write`. A listing,
   log, catalog or hash that fails, a read naming no version, or bytes whose store SHA-256 disagrees →
@@ -536,16 +572,23 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   do not yield it through ancestry (`_derivable`: a read that is no recipe input, a parent outside the
   catalog), so a flag derivable upstream stays derived and a clear there reaches every descendant. They
   go (`stamp_flags` → `catalog.stamp_flags`,
-  receipt `<run>/<handle>`): those recording its writes (catalog `object` rows) and every product the
+  receipt `<run>/<handle>`), one stamp per (product, generation): the product and generation recording each
+  of its writes (catalog `object` rows), and every product the
   unit's catalog login claimed, committed or failed in the bracket's window (`catalog.event` ids above
-  the last id read before the call, up to the last id read after it; never clock times), so a
-  product stored but never committed (adopted later) and writes the bracket could not attribute are
-  stamped too. A stamp that fails is retried with the next call's. Stamped through the
+  the last id read before the call, up to the last id read after it; never clock times) at the generation
+  its claim named at that event (`catalog.generation_at`), so a
+  product stored but never committed (adopted later, at that generation), a production given up and
+  writes the bracket could not attribute are stamped too (the call's close then gives a claim it left
+  held up, at the same generation, its stamp unchanged; a runtime that died first and was not resumed
+  within the lease leaves it to adoption, which inherits the stamp). A stamp that fails is retried with the next
+  call's, still naming the generation the failed call made: a give-up's `failed` stays on its own
+  production and the retry that commits reads clean (step 7, module flag_generation). Stamped through the
   runtime's reconciler login (`reconciler=`, `units.wiring.run_reconciler`; the admin role when none,
   a test or the CLI). Every read looks its version up (`_lineage_flags`: catalog `object` ∪ `retired_object`
-  → `product`, then each recipe input's producing product, transitively, so a retired ancestor's flags still
-  reach a reader; `_stamp` and `_recorded_by` read both tables too) and carries onto the reading receipt the
-  flags stamped on any of them, `synthetic` when any of them wrote or read in a synthetic bucket, and
+  → (product, generation), then each recipe input version's (product, generation), transitively, so a
+  retired ancestor's flags still reach a reader; `_stamp` and `_recorded_by` read both tables too) and
+  carries onto the reading receipt the flags live on any of those productions (a flag stamped on another
+  generation of the same product is not carried), `synthetic` when any of them wrote or read in a synthetic bucket, and
   `unverified` when one is `failed` or `nondeterministic` (the reconciler's check failed it). A lookup
   that fails marks the read `unverified`. The unit's keys are read through the same login.
 - **Before a call.** `current_version` pins a record without a version (`provenance.inputs.CurrentVersion`);
@@ -589,12 +632,17 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   call stamps a concurrent product of another unit too (over-flagging; only local stores today); a
   wrong stamp (a call that committed a good product and failed after it) stays until the human clears
   it (`clear-flag`); a clear is not undone by a retry of the same receipt's stamp (one row per (product,
-  flag, receipt)), only by a stamp from another receipt; a clear covers every receipt's stamp of that
+  generation, flag, receipt)), only by a stamp from another receipt or of another generation; a clear covers every receipt's stamp of that
   flag (the output and the event name them); a clear of `unverified` or `synthetic` does not reach
   readers that derive the flag from a failed state or a synthetic bucket (said in the output); receipts
   already minted keep what they carried, so within the run that minted them a descendant linked in-run
   still carries a flag cleared since; a flag carried from a non-catalog parent (a `$ref`) is stamped
-  on the product, so a clear upstream does not reach it; the runtime's admin role is the cluster's superuser and could
+  on the product, so a clear upstream does not reach it; the v4 upgrade gives a version-3 stamp the
+  generation its `stamp_flags` event was logged at, so a stamp that version 3 delayed past the next
+  call's retry lands on the retry's generation (over-flagging, once, at the upgrade); `unverified`
+  derived from a failed state reads the product's state now, not the generation the version came
+  from (a retired generation's readers carry its re-made generation's failure, and lose a failure a
+  re-made generation replaced); the runtime's admin role is the cluster's superuser and could
   still act as the human (it can set the human's password and then log in as it): the human login and
   the authenticated-login checks separate the record from the runtime's own acts, not the power.
 
@@ -648,7 +696,7 @@ check_store_integrity()   preflight store_integrity: the cheap check only, admin
   - have its recipe's tool be a manifest key of a declared toolkit (`toolkit_contract.toolkits()`, read as data by `ToolkitRegistry`);
   - have its `toolkit_commit` be reachable from that toolkit's authoring branch (a missing branch is flagged `unqualified` once per pass) (`git merge-base --is-ancestor <commit> refs/heads/<authoring_branch>`, run by application code as `merge_flow` does). The runtime never looks at the human's trusted branch (ruling 11-10);
   - not be synthetic: no object of it, and no recipe input of it or of any ancestor product, lies in a store's `synthetic_buckets`;
-  - carry none of `BLOCKING_FLAGS` (every receipt flag) live (`live_flag`: stamped, not cleared), itself or any ancestor product (the flags the runtime stamped from the calls that made them, S5), and have no ancestor `failed` or `nondeterministic` (`_Qualifier.flagged`). A stamp landing after the qualifier read the flags is caught by `move_current`'s refusal; one landing after the promotion demotes the pointer (`stamp_flags`).
+  - carry none of `BLOCKING_FLAGS` (every receipt flag) live (`live_flag`: stamped, not cleared) on its own generation (`product.generation`), nor on the generation of any ancestor that recorded an input version (`_producer_of` answers the object row's generation; the flags the runtime stamped from the calls that made them, S5), and have no ancestor `failed` or `nondeterministic` (`_Qualifier.flagged`, cached per (product, generation)). A stamp landing after the qualifier read the flags is caught by `move_current`'s refusal; one landing after the promotion demotes the pointer (`stamp_flags`).
 
   "Failed" is excluded because only verified products are candidates.
 - **Promotion rules** (approved by main, 11-10):
@@ -1117,9 +1165,13 @@ a unit's retire (agents.retire_tools, row RT3)                                (t
   `catalog_dsn` names host, dbname and user and no password.
 - `_Store.synthetic_buckets` (default `()`, a subset of `buckets`) — buckets holding synthetic data; a
   result that read there is marked `synthetic`.
-- `records.StoreRecords(*, agent, run, writable=(), stores=None)` — `.current_version(store, bucket, key)`,
+- `records.StoreRecords(*, agent, run, writable=(), stores=None, reconciler=None, producer=None)` — `.current_version(store, bucket, key)`,
   `.version_problem(argument, record) -> str | None`, `async with .bracket(declared=(), given=()) as io`;
   `.client(store)` (the admin S3 client), `.stores`, `.writable`.
+- `records.StoreRecords._release()` — at each call's open and close, every product still `claimed` by the
+  producer login's principal given up as that login (`catalog.fail`, `records.RELEASE_REASON`); raises
+  `StoreUnreachable` when the catalog does not answer, else the refusal, unless the product is no longer claimed
+  or this login's; the open refuses the call (`StoreRecordError`) or raises the outage, the close notes it.
 - `records.Area(store, bucket, prefix="")`; `records.writable_area(store_names, stores=None) -> [Area]`
   (every bucket of each store, whole).
 - `records.CallIO(reads, writes, flags, notes)`, `.summary()` (the `[store] wrote … · read …` line).
@@ -1145,8 +1197,9 @@ a unit's retire (agents.retire_tools, row RT3)                                (t
   taken-over or restarted claim that dies before its commit is stamped too. The id read after the call cannot miss the call's own claim, commit or
   fail: each is one autocommit SQL call that commits before it returns, and the read follows the call's
   return.
-- `catalog.stamp_flags(conn, recipe_hash, flags, receipt) -> int`; `catalog.product_flags(conn, recipe_hash)` (the
-  history); `catalog.live_flags(conn, recipe_hash) -> set[str]`; `catalog.clear_flag(conn, recipe_hash, flag, reason)`.
+- `catalog.stamp_flags(conn, recipe_hash, flags, receipt, generation) -> int`; `catalog.product_flags(conn,
+  recipe_hash)` (the history); `catalog.live_flags(conn, recipe_hash, generation) -> set[str]` (live on that
+  production); `catalog.clear_flag(conn, recipe_hash, flag, reason)`.
 - `reconcile.BLOCKING_FLAGS = {"failed", "synthetic", "undeclared_write", "unverified"}`.
 - `config.stores`, `store`, `bind`, `reset` — above.
 - `config.admin_env_names(config=None) -> frozenset[str]` — every variable naming a declared store's admin
@@ -1350,3 +1403,14 @@ current behaviour; this list keeps each one-line.
 - 2026-12-15 — Re-review M2, L2: the prefetch's client and downloads make one attempt each
   (`_prefetch_client`, `_transfer_config`), `prefetch(stopped=)` in place of `abort`; a missing version's
   refusal adds "(that version is gone)".
+- 2026-12-17 — Module flag_generation, rows G1 and G2 (step 7: a give-up's `failed` outlived the generation
+  that committed; main's rulings A(1) one `live_flag` with a generation, B(1) a clear covers every generation;
+  coordinator's calls C1 an old generation's stamp never demotes, C2 the upgrade raises on a row no event
+  explains): catalog version 4 (`catalog_4.sql`): `product_flag.generation`, `object.generation`,
+  `retired_object.generation`, `generation_at`, `stamp_flags(hash, flags, receipt, generation)`, `live_flag`
+  per (product, generation, flag); the pointer rules read the product's own generation; the upgrade backfills
+  from the events. `records._stamp` stamps per (product, generation) (window events through `generation_at`),
+  `_lineage_flags` walks (product, generation); the qualifier reads the candidate's and each input version's
+  generation; the CI seed stamps its claim's generation.
+- 2026-12-17 — Module flag_generation G3 (main's ruling: a claim does not outlive the call that opened it): `StoreRecords(producer=)` (the unit's own catalog login, passed by `units.wiring.store_records` for a producer) and `_release`: each call's close gives up every claim the unit's login still holds (`catalog.fail`, `RELEASE_REASON`), so a call the sandbox killed leaves no live claim a retry would renew; a release the catalog could not record is noted on the call's text and retried at the next close. Cost: a killed call's uncommitted bytes are never adopted.
+- 2026-12-17 — Module flag_generation G3 review fixes: the release runs at each call's open too (F1: a retry as the next call after a release the catalog could not record no longer renews the failed generation; a failed release at the open refuses the call, `StoreUnreachable` or `StoreRecordError`); held claims filtered on the producer login's principal (F7); its connection bounded by `statement_timeout`, which bounds a row-lock wait too (F6); docs say adoption of a killed call's production survives only a runtime not resumed within the lease, and a view without a producer login releases nothing (F2, F8).

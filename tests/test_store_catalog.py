@@ -1007,3 +1007,283 @@ def test_a_version_2_catalog_upgrades_moving_its_retired_products_rows(server, d
             for role in old.issued:
                 await catalog.end_role(admin, name=role)
     asyncio.run(end_all())
+
+
+# ---------------------------------------------------------------- flags by generation (module flag_generation)
+
+async def fail(conn, h: str, reason: str = "the archive answered 404") -> dict:
+    return await call(conn, "SELECT catalog.fail(%s, %s)", h, reason)
+
+
+async def stamp(conn, h: str, flags: list[str], receipt: str, generation: int) -> int:
+    return await catalog.stamp_flags(conn, h, flags, receipt, generation)
+
+
+async def _live(d: Db, h: str) -> list[tuple]:
+    async with await d.connect() as admin:
+        cur = await admin.execute("SELECT generation, flag FROM catalog.live_flag WHERE recipe_hash = %s "
+                                  "ORDER BY generation, flag", (h,))
+        return [tuple(row) for row in await cur.fetchall()]
+
+
+async def _s7(p, r, subject: str, *, verified: bool = True) -> str:
+    """Step 7's product: two generations given up and stamped ``failed`` by the runtime (receipts r46,
+    r47), a third committed (and verified by the reconciler)."""
+    h = (await claim(p, recipe(subject=subject)))["recipe_hash"]
+    await fail(p, h)
+    assert await stamp(r, h, ["failed"], "run/acquire:r46", 1) == 1
+    assert (await claim(p, recipe(subject=subject)))["generation"] == 2
+    await fail(p, h)
+    assert await stamp(r, h, ["failed"], "run/acquire:r47", 2) == 1
+    assert (await claim(p, recipe(subject=subject)))["generation"] == 3
+    await commit(p, h, objects(h, 2))
+    if verified:
+        await catalog.verify(r, h)
+    return h
+
+
+def test_a_stamp_names_a_generation_the_product_has_made(db):
+    """A stamp records the production it is for: one the product has made (1 up to its generation), one row
+    per (generation, flag, receipt); the form without a generation is gone."""
+    async def body():
+        p = await db.agent("producer", "wa")
+        async with await db.agent("reconciler", "rec") as r:
+            h = (await claim(p, recipe()))["recipe_hash"]
+            await fail(p, h)
+            await claim(p, recipe())  # the retry: generation 2
+            assert await stamp(r, h, ["failed"], "run/a:r1", 1) == 1
+            assert await stamp(r, h, ["failed"], "run/a:r1", 2) == 1  # the same receipt, another production
+            assert await stamp(r, h, ["failed"], "run/a:r1", 2) == 0
+            for generation in (0, 3, None):
+                with pytest.raises(errors.InvalidParameterValue, match="generation"):
+                    await stamp(r, h, ["failed"], "run/a:r2", generation)
+            with pytest.raises(errors.UndefinedFunction):
+                await call(r, "SELECT catalog.stamp_flags(%s, %s, %s)", h, ["failed"], "run/a:r3")
+            assert [(f["flag"], f["generation"]) for f in await catalog.product_flags(r, h)] == [
+                ("failed", 1), ("failed", 2)]
+        await p.close()
+    asyncio.run(body())
+
+
+def test_object_rows_record_the_generation_that_committed_or_adopted_them_and_a_retire_keeps_it(db):
+    async def body():
+        p = await db.agent("producer", "wa")
+        me = f"wa_{db.tag}"
+        async with await db.agent("reconciler", "rec") as r:
+            h = (await claim(p, recipe(subject="committed")))["recipe_hash"]
+            await fail(p, h)
+            await claim(p, recipe(subject="committed"))
+            await commit(p, h, objects(h, 2))
+            assert [o["generation"] for o in await _object_rows(db, "object", h)] == [2, 2]
+            o = (await claim(p, recipe(subject="orphan")))["recipe_hash"]
+            await fail(p, o)
+            assert (await claim(p, recipe(subject="orphan"), "300 milliseconds"))["generation"] == 2
+            time.sleep(0.4)
+            await catalog.adopt_orphan(r, o, objects(o), toolkit_commit="c", env_fingerprint="e", producer=me,
+                                       reason="stored, never committed", generation=2)
+            assert [x["generation"] for x in await _object_rows(db, "object", o)] == [2]
+        async with await db.connect(catalog.HUMAN_ROLE) as human:
+            await catalog.retire(human, h, "frees space", None, None)
+        assert [x["generation"] for x in await _object_rows(db, "retired_object", h)] == [2, 2]
+        await p.close()
+    asyncio.run(body())
+
+
+def test_the_pointer_rules_read_the_flags_of_the_products_own_generation(db):
+    """S7: flags stamped on generations 1 and 2 do not keep generation 3 from becoming current (the
+    reconciler's move, a retire's replacement); a late stamp on an old generation leaves the pointer; a
+    stamp on the product's own generation takes it off and refuses the reconciler's move."""
+    async def body():
+        p = await db.agent("producer", "wa")
+        async with await db.agent("reconciler", "rec") as r:
+            moved = await _s7(p, r, "moved")
+            assert await _live(db, moved) == [(1, "failed"), (2, "failed")]
+            done = await catalog.move_current(r, "ixpe", "ixpe.pcube", "moved", moved, 0, "newest qualifying")
+            assert done["status"] == "moved"
+            k = await committed_product(db, p, recipe(subject="retired", emin=1.0))  # another recipe of the group
+            await catalog.verify(r, k)
+            await catalog.move_current(r, "ixpe", "ixpe.pcube", "retired", k, 0, "newest qualifying")
+            h = await _s7(p, r, "retired")
+            async with await db.connect(catalog.HUMAN_ROLE) as human:
+                done = await catalog.retire(human, k, "superseded", h, 1)
+            assert done["status"] == "retired" and done["pointer"]["recipe_hash"] == h
+            assert await stamp(r, h, ["failed"], "run/acquire:r46-late", 1) == 1  # an old production's stamp
+            assert (await catalog.current(r, "ixpe", "ixpe.pcube", "retired"))["recipe_hash"] == h
+            assert await stamp(r, h, ["failed"], "run/acquire:r48", 3) == 1  # its own production's
+            pointer = await catalog.current(r, "ixpe", "ixpe.pcube", "retired")
+            assert pointer["recipe_hash"] is None
+            with pytest.raises(errors.InvalidParameterValue, match="carries flags"):
+                await catalog.move_current(r, "ixpe", "ixpe.pcube", "retired", h, pointer["seq"], "try")
+        await p.close()
+    asyncio.run(body())
+
+
+def test_a_clear_covers_the_flag_on_every_generation_up_to_now(db):
+    """Main's ruling: the human's clear covers every stamp of that flag since the last clear, whatever
+    production it names; a flag live only on an earlier generation is still the human's to clear."""
+    async def body():
+        p = await db.agent("producer", "wa")
+        async with await db.agent("reconciler", "rec") as r:
+            h = await _s7(p, r, "cleared", verified=False)
+        async with await db.connect(catalog.HUMAN_ROLE) as human:
+            done = await catalog.clear_flag(human, h, "failed", "flag from failed gens 1-2; gen 3 committed cleanly")
+            assert done["receipts"] == ["run/acquire:r46", "run/acquire:r47"]
+            assert await _live(db, h) == []
+            with pytest.raises(errors.InvalidParameterValue, match="carries no live flag failed"):
+                await catalog.clear_flag(human, h, "failed", "again")
+        await p.close()
+    asyncio.run(body())
+
+
+async def _triggers(d: Db) -> list[tuple]:
+    async with await d.connect() as admin:
+        cur = await admin.execute("SELECT c.relname, t.tgname, t.tgenabled FROM pg_trigger t JOIN pg_class c "
+                                  "ON c.oid = t.tgrelid WHERE c.relnamespace = 'catalog'::regnamespace "
+                                  "AND NOT t.tgisinternal ORDER BY 1, 2")
+        return [tuple(row) for row in await cur.fetchall()]
+
+
+def test_a_version_3_catalog_upgrades_giving_each_flag_and_object_its_generation(server, db):
+    """The v4 upgrade on step 7's history: each stamp gets the generation its product was at when it was
+    stamped (r46 at 1, r47 at 2), each object the generation that committed it, each retired row the
+    generation its retire took out; the human's clear stays; the append-only triggers are on again and the
+    upgraded catalog equals a fresh install."""
+    name = "t" + uuid.uuid4().hex
+    with psycopg.connect(f"host={server} user=postgres dbname=postgres", autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    old = Db(server, name)
+
+    async def v3_stamp(r, h, flags, receipt):  # the version-3 form the live stores' runtime called
+        return await call(r, "SELECT catalog.stamp_flags(%s, %s, %s)", h, flags, receipt)
+
+    async def body():
+        async with await old.connect() as admin:
+            async with admin.transaction():
+                await admin.execute(CATALOG_V1.read_text())
+                await admin.execute("INSERT INTO catalog.schema_version (version) VALUES (1)")
+                for version in (2, 3):
+                    await admin.execute(catalog.UPGRADES[version].read_text())
+                    await admin.execute("INSERT INTO catalog.schema_version (version) VALUES (%s)", (version,))
+        p = await old.agent("producer", "w")
+        async with await old.agent("reconciler", "rec") as r:
+            h = (await claim(p, recipe(subject="s7")))["recipe_hash"]
+            await fail(p, h)
+            await v3_stamp(r, h, ["failed"], "run/acquire:r46")
+            await claim(p, recipe(subject="s7"))
+            await fail(p, h)
+            await v3_stamp(r, h, ["failed"], "run/acquire:r47")
+            await claim(p, recipe(subject="s7"))
+            await commit(p, h, objects(h, 2))
+            t = await committed_product(old, p, recipe(subject="seeded"))
+            await v3_stamp(r, t, ["synthetic"], "ci-seed")
+            k = (await claim(p, recipe(subject="retired")))["recipe_hash"]
+            await fail(p, k)
+            await claim(p, recipe(subject="retired"))
+            await commit(p, k, objects(k))
+            twice = await committed_product(old, p, recipe(subject="twice"))  # retired, made again, retired
+            await catalog.retire(r, twice, "frees space", None, None, unit=UNIT)
+            await catalog.retire_done(r, twice, objects(twice), [], unit=UNIT)
+            assert (await claim(p, recipe(subject="twice")))["generation"] == 2
+            await commit(p, twice, [{**o, "version_id": "g2"} for o in objects(twice)])
+            await catalog.retire(r, twice, "frees space again", None, None, unit=UNIT)
+        async with await old.connect(catalog.HUMAN_ROLE) as human:
+            await catalog.clear_flag(human, h, "failed", "flag from failed gens 1-2; gen 3 committed cleanly")
+            await call(human, "SELECT catalog.retire(%s, %s, NULL, NULL)", k, "under v3")
+        await p.close()
+        await catalog.apply_schema(old.dsn())
+        await catalog.check_schema(old.dsn())
+        assert await _definitions(old) == await _definitions(db)
+        assert await _triggers(old) == await _triggers(db)
+        async with await old.connect() as admin:
+            history = await catalog.product_flags(admin, h)
+            assert [(f["action"], f["receipt"], f["generation"]) for f in history] == [
+                ("stamp", "run/acquire:r46", 1), ("stamp", "run/acquire:r47", 2), ("cleared", None, None)]
+            assert [(f["flag"], f["generation"]) for f in await catalog.product_flags(admin, t)] == [("synthetic", 1)]
+            for statement in ("UPDATE catalog.product_flag SET generation = 3", "DELETE FROM catalog.object"):
+                with pytest.raises(errors.InsufficientPrivilege, match="append-only"):
+                    await admin.execute(statement)
+        assert await _live(old, h) == [] and await _live(old, t) == [(1, "synthetic")]
+        assert [o["generation"] for o in await _object_rows(old, "object", h)] == [3, 3]
+        assert [o["generation"] for o in await _object_rows(old, "retired_object", k)] == [2]
+        assert [(o["version_id"], o["generation"]) for o in await _object_rows(old, "retired_object", twice)] == [
+            ("v0", 1), ("g2", 2)]
+        async with await old.connect() as admin:
+            cur = await admin.execute("SELECT version FROM catalog.schema_version ORDER BY version")
+            assert [row[0] for row in await cur.fetchall()] == list(range(1, catalog.SCHEMA_VERSION + 1))
+    asyncio.run(body())
+
+    async def end_all():
+        async with await old.connect() as admin:
+            for role in old.issued:
+                await catalog.end_role(admin, name=role)
+    asyncio.run(end_all())
+
+
+def test_generation_at_names_the_generation_each_claim_action_left(db):
+    """Review F2: ``generation_at`` after each kind of claim (a first claim, a renewal, a restart by its owner
+    after expiry, a takeover, a retry after a fail, a reproduction after a unit's retire) names the
+    generation the claim answered."""
+    async def body():
+        a, b = await db.agent("producer", "wa"), await db.agent("producer", "wb")
+        rd = await db.agent("reader", "rd")
+        r = recipe(subject="actions")
+
+        async def now(h):
+            return await call(rd, "SELECT catalog.generation_at(%s, (SELECT max(id) FROM catalog.event))", h)
+
+        first = await claim(a, r, "300 milliseconds")
+        h = first["recipe_hash"]
+        seen = [(first["generation"], await now(h))]
+        seen.append(((await claim(a, r, "300 milliseconds"))["generation"], await now(h)))  # claim.renew
+        time.sleep(0.4)
+        seen.append(((await claim(a, r, "300 milliseconds"))["generation"], await now(h)))  # claim.restart
+        time.sleep(0.4)
+        seen.append(((await claim(b, r))["generation"], await now(h)))  # claim.takeover
+        await fail(b, h)
+        seen.append(((await claim(b, r))["generation"], await now(h)))  # claim.retry
+        await commit(b, h, objects(h))
+        async with await db.agent("reconciler", "rec") as rc:
+            await catalog.retire(rc, h, "frees space", None, None, unit=UNIT)
+            await catalog.retire_done(rc, h, objects(h), [], unit=UNIT)
+        seen.append(((await claim(a, r))["generation"], await now(h)))  # claim.reproduce
+        assert seen == [(1, 1), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]
+        assert [x for x in await actions(db) if x.startswith("claim")] == [
+            "claim", "claim.renew", "claim.restart", "claim.takeover", "claim.retry", "claim.reproduce"]
+        for conn in (a, b, rd):
+            await conn.close()
+    asyncio.run(body())
+
+
+def test_a_version_3_upgrade_refuses_a_stamp_no_event_explains_and_stays_at_version_3(server):
+    """Review F2: a stamp whose ``stamp_flags`` event is missing gets no guessed generation; the upgrade
+    stops, its transaction leaves the catalog at version 3."""
+    name = "t" + uuid.uuid4().hex
+    with psycopg.connect(f"host={server} user=postgres dbname=postgres", autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    old = Db(server, name)
+
+    async def body():
+        async with await old.connect() as admin:
+            async with admin.transaction():
+                await admin.execute(CATALOG_V1.read_text())
+                await admin.execute("INSERT INTO catalog.schema_version (version) VALUES (1)")
+                for version in (2, 3):
+                    await admin.execute(catalog.UPGRADES[version].read_text())
+                    await admin.execute("INSERT INTO catalog.schema_version (version) VALUES (%s)", (version,))
+        p = await old.agent("producer", "w")
+        h = await committed_product(old, p)
+        await p.close()
+        async with await old.connect() as admin:  # a stamp row written without its event
+            await admin.execute("INSERT INTO catalog.product_flag (recipe_hash, flag, receipt) "
+                                "VALUES (%s, 'failed', 'run/ghost:r1')", (h,))
+        with pytest.raises(errors.DataException, match="no event names the generation of product_flag"):
+            await catalog.apply_schema(old.dsn())
+        with pytest.raises(catalog.CatalogError, match="version 3"):
+            await catalog.check_schema(old.dsn())
+    asyncio.run(body())
+
+    async def end_all():
+        async with await old.connect() as admin:
+            for role in old.issued:
+                await catalog.end_role(admin, name=role)
+    asyncio.run(end_all())
