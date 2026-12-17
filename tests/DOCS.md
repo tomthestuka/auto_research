@@ -225,3 +225,10 @@ lock another session holds; its backend terminated while it waits). `test_store_
   design (subtree_stop's bound, models and langsmith skip SDK-driven members, tool_search reads the context size,
   coder_matrix's brief, coder_concurrency's start); `test_live_retrieval.py` is not runnable on this machine (no
   GX 339-4 paper in its knowledge base).
+- 2026-12-17 — Module dev_small row D2: `test_unit_processes.py`'s cancelled-teardown test waits up to
+  `_EXIT_GRACE_S` for the processes the teardown ended to leave the process table (`_outliving`) instead of reading
+  them once: under load a jail's inner bwrap was caught in its kernel exit after the outer had gone (7 of 30 runs,
+  each gone 0.2 to 54 ms later); a process nothing ended still fails it.
+- 2026-12-17 — Module dev_small row D2 review fix: the cancelled-teardown test reads the processes inside the loop,
+  once the run's own tasks have finished uncancelled (bounded by `_CLOSE_BOUND_S`), so a shell the teardown never
+  stopped fails it rather than being ended by `asyncio.run`'s cancel of the tasks it left.

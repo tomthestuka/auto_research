@@ -11,7 +11,7 @@ production code), and none is tested by the suite. Each writes only under `logs/
 | Script | What it does |
 |---|---|
 | `run_monitor.py` | Tails a live run's `monitor.jsonl` and prints one line per significant event (level ≤ 4 and `human.query`) plus a heartbeat; stops on `run.finish`/`run.error`. Meant for the harness `Monitor` tool. |
-| `trial_heartbeat.py` | Appends a mechanical heartbeat (phase, counts, cost, cap proximity, errors) for one live run to a notes file, with `ALERT:` lines as the wake signal; no model call. Reads the run's ledger as the topology launch writes it (spawns, `spawn.task` briefs per child, `spawn.report` deliveries, `unit.turn.end` outcomes, the root's `route.*` lines, `pipeline.link.open` author links) and the caps `tool_author_cap`, `tool_author_submit_cap` and `max_briefs` from the configuration it runs under. |
+| `trial_heartbeat.py` | Appends a mechanical heartbeat (phase, counts, cost, cap proximity, errors) for one live run to a notes file, with `ALERT:` lines as the wake signal; no model call. Its first argument is the run's record folder (`<runtime>/ledgers/<run_id>`), holding the ledger and the run's lock; whether the backend lives is the lock's answer (`run_lock.held_at`), so a quiet ledger is a plain line with how long it has been quiet, and the alert is a free lock with no `run.end` as the ledger's last line (it keeps beating after that alert, so a resume is watched; it ends at `run.end` with the lock free, or at `run.finish`). Reads the run's ledger as the topology launch writes it (spawns, `spawn.task` briefs per child, `spawn.report` deliveries, `unit.turn.end` outcomes, the root's `route.*` lines, `pipeline.link.open` author links) and the caps `tool_author_cap`, `tool_author_submit_cap` and `max_briefs` from the configuration it runs under. |
 | `check_qwen_entitlement.py` | Asks whether the configured DashScope key can make an inference call yet (CLAUDE.md §13 "Coder seats"); prints the answer, never the key. |
 | `compaction_replay.py` | Replays the compactor (`harness.context.compact`) over recorded run ledgers at chosen points, each ledger read bounded at its point; `--live CAP` makes paid fork calls only on the user's go. Its `LEDGERS` constant names the ledger folder (repoint it when the old ledgers arrive). |
 | `compaction_audit.py` | A block-level account of every replay point through the compactor's accounting seam (`harness.context.Seams`); reads `compaction_replay.py`'s points. |
@@ -28,7 +28,7 @@ From the repository root, in the `auto_research` conda environment:
 
 ```
 python3 scripts/run_monitor.py [logdir] [level_max] [heartbeat_s] [--attach-newest] [--from-end]
-python3 scripts/trial_heartbeat.py <run_dir> <notes_file> [interval_s] [<ledger_dir>]
+python3 scripts/trial_heartbeat.py <ledger_dir> <notes_file> [interval_s]
 python scripts/check_qwen_entitlement.py
 python scripts/compaction_replay.py [--preview DIR | --plan | --live CAP]
 python scripts/compaction_audit.py [--slices]
@@ -86,3 +86,4 @@ Each script's docstring holds its full usage and outputs.
 - 2026-12-16 — `agent_gate`: the coder's stop gate for the `dev-conventions` plugin (session conventions).
 - 2026-12-16 — `agent_gate` review fixes (`logs/dev/reviews/conventions_AB.md`): a pytest that does not run fails; unbuilt strict xfails and an untested source change are advisory (exit 3).
 - 2026-12-16 — `agent_gate` row AG: a strict xfail that now passes is read from the junit XML, not the `FAILED` summary line (pytest drops the reason from a long line, so the gate failed a working row).
+- 2026-12-17 — Module dev_small row D1 (user ruling: the run's lock is liveness's one source): `trial_heartbeat.py` alerts "BACKEND DIED" when the run's lock is free and the ledger's last line is not `run.end`, read lock first; the quiet-ledger alert is retired (a gate's pytest writes nothing for minutes on a healthy run), each beat shows whether the lock is held and how long ago the last event was written; the first argument is named `<ledger_dir>` and the fourth argument is dropped (the lock always lies beside the ledger; other argument counts are refused); review fix: the alert names the ledger line it fired at, so a resumed run that dies again alerts again.
