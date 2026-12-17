@@ -2,8 +2,7 @@
 // agent's panel looked dropped once they switched panels, so they sent it again). The panel's Activity lists each
 // steer the human sent the agent, from the run's stream (the ledger), in the order sent, with its state and time:
 // "Queued: delivered at the agent's next step", "Delivered" with the turn that read it, or "Not delivered" and why.
-// It survives switching panels because it is the run's state, not the steer box's. `test.fails` is Vitest's strict
-// expected failure; it comes off with the row.
+// It survives switching panels because it is the run's state, not the steer box's.
 import { screen, waitFor, within } from '@testing-library/react'
 import { openRun, unitNode } from '@/test/openRun'
 import * as f from '@/test/fixtures'
@@ -16,7 +15,7 @@ const steer = (text: string, state: 'queued' | 'delivered' | 'not_delivered', ex
 })
 
 describe('row H5 — the steers the human sent, from the ledger', () => {
-  test.fails('H5 a queued steer shows in the agent\'s Activity with its state, and is still there after switching panels', async () => {
+  test('H5 a queued steer shows in the agent\'s Activity with its state, and is still there after switching panels', async () => {
     const { user, conn } = await openRun('/runs/r-live?unit=a1')
     conn.send('unit', 200, { ...f.unitById('a1'), steers: [steer('Use the 2-8 keV band.', 'queued')] })
     const first = await panel('a1')
@@ -32,7 +31,7 @@ describe('row H5 — the steers the human sent, from the ledger', () => {
     expect(again).toHaveTextContent('Queued: delivered at the agent\'s next step')
   })
 
-  test.fails('H5 a delivered steer names the turn that read it; a cleared one says it was not delivered and why', async () => {
+  test('H5 a delivered steer names the turn that read it; a cleared one says it was not delivered and why', async () => {
     const { conn } = await openRun('/runs/r-live?unit=a1')
     conn.send('unit', 200, { ...f.unitById('a1'), steers: [
       steer('Use the 2-8 keV band.', 'delivered', { turn: 'a1#3' }),
@@ -45,7 +44,7 @@ describe('row H5 — the steers the human sent, from the ledger', () => {
     expect(p).not.toHaveTextContent('Queued')
   })
 
-  test.fails('H5 the steers read in the order sent, a later state replacing an earlier one', async () => {
+  test('H5 the steers read in the order sent, a later state replacing an earlier one', async () => {
     const { conn } = await openRun('/runs/r-live?unit=a1')
     conn.send('unit', 200, { ...f.unitById('a1'), steers: [steer('First.', 'queued'), steer('Second steer.', 'queued')] })
     const p = await panel('a1')

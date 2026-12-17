@@ -249,8 +249,6 @@ def test_the_run_map_reads_top_to_bottom_and_an_agents_details_name_its_harness(
         expect(session.locator("dt", has_text=re.compile(r"^Runtime$"))).to_have_count(0)
 
 
-@pytest.mark.xfail(strict=True, reason="row H5 of ui_harness: an agent's panel lists the steers the human sent it, "
-                                       "from the ledger")
 def test_a_steer_stays_in_the_agents_activity_after_switching_panels_and_reloading(tmp_path, monkeypatch, browser):
     """Module ui_harness row H5 (the user's report of 2026-12-17: a steer looked dropped once they switched panels)
     on the ``ui_watch`` run: a steer sent from ``ui_worker``'s panel is listed in its Activity with its state; after
