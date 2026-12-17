@@ -566,17 +566,18 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   tabbed. The thread, in the store's seq order: question (sender, "waiting for you" when `open`), report (its
   version, an "Open" link to its `report.html`), reply (its `source`: "via Telegram", "via this page", "via the
   terminal"; the query it answers), notice, text through `Segments`; a `run` entry is a divider (`role="separator"`
-  named "Run started|resumed|finished|stopped|failed at <time>"); every entry whose `command` is `steer` is left
-  out (the steer and its reply belong to the unit). An entry awaiting the human (`awaitsHuman`: the launch ping
-  excepted) is drawn where it stands with the waiting emphasis: border `status-waiting`, a `status-waiting-bg` tint,
-  "waiting for you". The one message box stays at the dock's foot, never moved or remounted. While the run runs and
-  `openQuery(entries)` holds an entry (`answering`: the latest question or report with `open` true and a
-  `query_id`, never the launch ping), the box's placeholder reads "Answer <sender>…" and its line "Enter answers
-  <sender>". That entry's element in the thread is watched by one `IntersectionObserver` (root: the thread's
-  scroller), made anew when `answering.seq` changes, its view reset to "in view"; reported out of view, a chip
-  directly above the box, button "<sender> asks · jump" or "<sender> filed a report · jump" (sender "the root" when
-  none), scrolls the entry into view (`scrollIntoView`); in view, no chip. The chip holds no link: a report's
-  "Open" link stays on its entry.
+  named "Run started|resumed|finished|stopped|failed at <time>"); every entry whose `command` is `steer` is left out
+  (the steer and its reply belong to the unit). Every entry awaiting the human (`awaitsHuman`: `open`, not the
+  launch ping) is drawn where it stands with the waiting emphasis: border `status-waiting`, a `status-waiting-bg`
+  tint, "waiting for you". The one message box stays at the dock's foot, never moved or remounted. While the run
+  runs and `openQuery(entries)` holds an entry (`answering`: the latest question or report with `open` true and a
+  `query_id`, never the launch ping; the box and the chip address this one only), the box's placeholder reads
+  "Answer <sender>…" and its line "Enter answers <sender>". That entry's element in the thread is watched by one
+  `IntersectionObserver` (root: the thread's scroller; the last record of a call decides), made anew when
+  `answering.seq` changes, its view reset to "in view"; reported out of view, a chip directly above the box, button
+  "<sender> asks · jump" or "<sender> filed a report · jump" (sender "the root" when none), scrolls the entry into
+  view (`scrollIntoView`) and returns focus to the box (not scrolling it); in view, no chip. The chip holds no link:
+  a report's "Open" link stays on its entry.
 - The message box: textbox "Message" and button "Send" (Enter sends, Shift+Enter a newline). Plain text answers
   the open entry by its `query_id` (none open: an inline hint, nothing sent); words begun while one query was
   open never answer another that replaced it (`typedFor`): the first Send then shows a hint and sends nothing, the
@@ -927,4 +928,6 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   in the thread where it was asked, marked waiting (border `status-waiting`, `status-waiting-bg` tint, "waiting
   for you"); the one message box stays at the dock's foot, never moved, naming whom it answers; scrolled out of
   view (an `IntersectionObserver` on the open entry), a chip above the box, "<sender> asks · jump" or "<sender>
-  filed a report · jump", scrolls it back. `NeedsYou`, `PinnedMark` and the box's move and focus effect removed.
+  filed a report · jump", scrolls it back and returns focus to the box. Every entry awaiting the human
+  (`awaitsHuman`) carries the waiting emphasis; the box and the chip address only the latest one with a query id
+  (`openQuery`). `NeedsYou`, `PinnedMark` and the box's move and focus effect removed.
