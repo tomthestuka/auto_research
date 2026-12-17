@@ -12,13 +12,8 @@ from __future__ import annotations
 import json
 from urllib.parse import quote
 
-import pytest
-
 from tests.test_ui_server_links import BRIEF, GROUP, LINK, TAGS, _fold, _lines, _links, _open_lines
 from tests.test_ui_server_security import _client, _signed_in
-
-ROW1 = "small_defects row 1: a submission never judged says why, from the ledger"
-BRIEF_ROUTE = "small_defects row 1: a link's brief read from the holder's author_chain call row"
 
 #: The reason step 7's ledger records on the link's line when the run's stop ends an open link (seq 1859).
 RUN_STOP = ("the run was stopped while the link was open; its work is saved and the link is restored at the "
@@ -44,7 +39,6 @@ def _submissions(rows) -> list[tuple]:
     return [(s.gate, s.review, getattr(s, "unjudged", None)) for s in link.submissions]
 
 
-@pytest.mark.xfail(strict=True, reason=ROW1)
 def test_a_submission_the_runs_stop_left_unreviewed_says_the_stop_ended_it_and_the_next_is_judged(
         tmp_path, monkeypatch):
     """Step 7's link 2: its second submission passed the gate, then the run's stop ended the link before the co-lead
@@ -58,7 +52,6 @@ def test_a_submission_the_runs_stop_left_unreviewed_says_the_stop_ended_it_and_t
     assert _submissions(rows) == [("passed", None, RUN_STOP), ("passed", "approved", None)]
 
 
-@pytest.mark.xfail(strict=True, reason=ROW1)
 def test_a_gate_the_runs_stop_cut_says_the_stop_ended_it(tmp_path, monkeypatch):
     """The stop lands while the CI pipeline runs: no gate verdict will come for that submission (the stop cancels the
     gate, uncharged); it names the stop's reason instead of reading as still running."""
@@ -66,7 +59,6 @@ def test_a_gate_the_runs_stop_cut_says_the_stop_ended_it(tmp_path, monkeypatch):
     assert _submissions(rows) == [(None, None, RUN_STOP)]
 
 
-@pytest.mark.xfail(strict=True, reason=ROW1)
 def test_a_submission_a_parents_stop_left_unreviewed_names_who_stopped_it(tmp_path, monkeypatch):
     """A parent's stop of the holder closes its pipeline (``pipeline.chain.stopped``, ``by`` the parent) with a
     submission past the gate and no review: it names the stop."""
@@ -77,7 +69,6 @@ def test_a_submission_a_parents_stop_left_unreviewed_names_who_stopped_it(tmp_pa
     assert _submissions(rows) == [("passed", None, "stopped by parent")]
 
 
-@pytest.mark.xfail(strict=True, reason=ROW1)
 def test_a_submission_whose_review_ended_without_a_verdict_says_so_when_the_next_starts(tmp_path, monkeypatch):
     """A review that ended without a verdict (step 7's link 3, seq 1546-1610: the co-lead's shell did not start;
     the next submission's gate started with no ``review.result``) will never be judged: once the next submission
@@ -88,7 +79,6 @@ def test_a_submission_whose_review_ended_without_a_verdict_says_so_when_the_next
     assert _submissions(rows) == [("passed", None, "the review ended without a verdict"), (None, None, None)]
 
 
-@pytest.mark.xfail(strict=True, reason=ROW1)
 def test_a_submission_left_unreviewed_by_the_links_close_names_the_close(tmp_path, monkeypatch):
     """The link closes uncommitted with a submission past the gate and no review (its last review stage failed):
     the submission names the close's reason, as the link's line records it."""
@@ -139,7 +129,6 @@ def _brief(link: str) -> tuple[int, dict]:
     return answer.status_code, answer.json()
 
 
-@pytest.mark.xfail(strict=True, reason=BRIEF_ROUTE)
 def test_a_links_brief_is_read_from_the_holders_author_chain_call_row(tmp_path, monkeypatch):
     """Step 7's link 1: the holder's session view no longer holds its ``author_chain`` call (its turn was compacted),
     the ledger does. The route answers the item of that call's ``links`` the link's brief id names (the second link
@@ -153,7 +142,6 @@ def test_a_links_brief_is_read_from_the_holders_author_chain_call_row(tmp_path, 
     assert (body["call"], body["index"], body["brief"]) == (CALL, 1, FILED[1])
 
 
-@pytest.mark.xfail(strict=True, reason=BRIEF_ROUTE)
 def test_a_link_no_filing_names_has_no_brief_and_an_unknown_link_is_absent(tmp_path, monkeypatch):
     """A link whose group no filing names answers no call and no brief (the web says no filing names the link); a
     link the ledger does not hold is a 404, as its activity is."""
