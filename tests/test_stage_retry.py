@@ -35,8 +35,6 @@ from tests.test_merge_queue import kit  # noqa: F401 — the landing tests' tool
 from tests.test_toolkits_per_unit import configure  # noqa: F401 — the fixture ``kit`` needs
 
 RETRY_EVENT = "pipeline.stage.retry"
-SR1 = pytest.mark.xfail(strict=True, reason="stage_retry row SR1: the gate and review stages retry in place")
-SR2 = pytest.mark.xfail(strict=True, reason="stage_retry row SR2: the landing's re-gate and re-review retry")
 
 
 def stage_retries(tmp_path, monkeypatch, *, retries: int = 2, wait_s: float = 0) -> None:
@@ -91,7 +89,6 @@ def _colead_turns(rows):
     return [r for r in rows if r.get("event") == "unit.turn.start" and str(r.get("actor", "")).endswith("_colead")]
 
 
-@SR1
 def test_a_colead_failing_twice_on_a_passing_cause_is_restarted_and_the_one_submission_commits(tmp_path):
     """Step 7 link 3's case: the co-lead's review ends without a verdict on a cause outside the change, twice;
     the review stage starts a fresh review turn of the same co-lead over the same tree and the same CI
@@ -118,7 +115,6 @@ def test_a_colead_failing_twice_on_a_passing_cause_is_restarted_and_the_one_subm
     assert [getattr(m, "role", None) for m in third.messages] == ["system", "user"], third.messages
 
 
-@SR1
 def test_spent_review_retries_are_one_counted_failure_naming_the_stage(tmp_path):
     """Retries 2: three review turns end unfiled on a passing cause; the holder reads one failure naming the
     co-lead review, its cause and its 3 attempts, counted; its next submission is reviewed and commits."""
@@ -169,7 +165,6 @@ def _gate_sequence(monkeypatch, reports):
     monkeypatch.setattr(chain, "_pass_gate", gate)
 
 
-@SR1
 def test_a_passing_ci_infrastructure_failure_reruns_the_ci_on_the_same_tree(tmp_path, monkeypatch):
     """The CI pipeline could not judge the change (its throwaway store did not start): the gate stage runs it
     again on the same tree within the one submission; it passes, the co-lead reviews once, it commits."""
@@ -192,7 +187,6 @@ def test_a_passing_ci_infrastructure_failure_reruns_the_ci_on_the_same_tree(tmp_
     assert "the throwaway store did not start (boom)" in retries[0]["cause"]
 
 
-@SR1
 def test_spent_ci_retries_are_one_counted_failure_naming_the_stage(tmp_path, monkeypatch):
     """Retries 2: the CI pipeline cannot judge the change three times; the holder reads one failure naming the
     CI pipeline, its cause and its 3 attempts, counted, and no review ran; the next submission commits."""
@@ -264,7 +258,6 @@ def _recording_hook(verdicts):
     return make_review_hook(AnalystColeadAgent(model=model, prompt="co-lead"), author_provider="anthropic"), model
 
 
-@SR1
 def test_a_rebuttal_review_failing_on_a_passing_cause_is_restarted_with_the_rebuttal(tmp_path, monkeypatch):
     """``respond_to_review``: the co-lead's reconsideration fails on an overloaded vendor; the review stage
     starts a fresh turn carrying the same rebuttal and prior verdict, which is persuaded; one debate turn
@@ -286,7 +279,6 @@ def test_a_rebuttal_review_failing_on_a_passing_cause_is_restarted_with_the_rebu
     assert chain.REBUT[1]["message"] in restarted[-1].content
 
 
-@SR1
 def test_a_persuaded_colead_whose_ci_rerun_cannot_judge_is_rerun_in_place(tmp_path, monkeypatch):
     """A persuaded co-lead re-runs the CI pipeline before committing; that run could not judge the change, so
     the gate stage runs it again in place (no 'submit again'); it passes and the change commits."""
@@ -305,7 +297,6 @@ def test_a_persuaded_colead_whose_ci_rerun_cannot_judge_is_rerun_in_place(tmp_pa
     assert built[0][1].debates_used == 1 and built[0][1].submits_used == 1
 
 
-@SR1
 def test_the_stage_retries_are_one_setting_and_the_refunds_are_gone(tmp_path, monkeypatch):
     """Retries 0 (read at the call): a passing co-lead failure is not retried, and the holder reads it as
     spent, counted. The two refund settings and their counters are gone; the K8 counters are two."""
@@ -335,7 +326,6 @@ def test_the_stage_retries_are_one_setting_and_the_refunds_are_gone(tmp_path, mo
 # ── SR1 under the run's /stop ───────────────────────────────────────────────────────────────────────
 
 
-@SR1
 @pytest.mark.parametrize("where", ["attempt", "wait"])
 def test_a_stop_during_a_stage_retry_charges_nothing(tmp_path, monkeypatch, where):
     """The human's ``/stop`` lands while the gate stage retries: during its second CI run (``attempt``), or
@@ -441,7 +431,6 @@ def _flaky_ci(monkeypatch, answers):
     return calls
 
 
-@SR2
 @pytest.mark.parametrize("spent", [False, True], ids=["retried", "spent"])
 def test_the_landings_ci_rerun_at_a_moved_base_retries_in_place(kit, tmp_path, monkeypatch, spent):  # noqa: F811
     """The second session's base moved: its landing re-runs the CI pipeline there, which cannot judge the
@@ -466,7 +455,6 @@ def test_the_landings_ci_rerun_at_a_moved_base_retries_in_place(kit, tmp_path, m
         assert "COMMITTED count_text" in out.text, out.text
 
 
-@SR2
 @pytest.mark.parametrize("spent", [False, True], ids=["retried", "spent"])
 def test_the_landings_rereview_at_a_moved_base_retries_on_a_passing_failure(kit, tmp_path, monkeypatch,  # noqa: F811
                                                                              spent):
