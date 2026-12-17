@@ -25,8 +25,8 @@ __all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "Command", "Conv
            "Duplicate", "LaunchBody", "LaunchCheck", "LaunchUpdate", "Launched", "LinkActivity", "LinkEntry", "LinkSubmission",
            "LinkUpdate", "Models", "PlainSegment", "Problem", "Problems", "Refused",
            "RunListItem", "RunMark", "RunState", "RunUpdate", "Segment", "StatusBody", "SteerBody", "StopStep", "StopUpdate",
-           "StreamError", "StreamEvent", "TalkReply", "Templates", "UnitKind", "UnitSession", "UnitSessionEntry", "UnitSessionTurn",
-           "UnitStatus", "UnitUpdate"]
+           "StreamError", "StreamEvent", "TalkReply", "Templates", "UnitKind", "UnitSession", "UnitSessionEntry",
+           "UnitSessionTurn", "UnitStatus", "UnitSteer", "UnitUpdate"]
 
 #: A unit's box colour (contract C): grey, blue pulse, amber, green, red, dark grey.
 UnitStatus = Literal["not_started", "working", "waiting", "filed", "failed", "stopped"]
@@ -44,6 +44,22 @@ class RunUpdate(_Model):
 
     state: RunState
     cost_usd: float
+
+
+class UnitSteer(_Model):
+    """One steer the human sent a unit, as its ledger lines record it (row H5 of ui_harness): ``inbox.put``
+    (``from`` human, ``kind`` steer) queues it; ``inbox.shown`` naming its id delivers it; ``inbox.cleared``
+    naming it ends it undelivered; a ``requeued`` put queues it again."""
+
+    msg_id: str = Field(description="The inbox id its `inbox.put` recorded.")
+    text: str = Field(description="The text the human sent, as recorded.")
+    sent_at: str | None = Field(description="When it was sent: the ledger time (ISO 8601) of its first `inbox.put`.")
+    state: Literal["queued", "delivered", "not_delivered"] = Field(description="`queued`: waiting for the unit's next step; `delivered`: a turn was shown "
+                                          "it (`inbox.shown`); `not_delivered`: cleared unread (`inbox.cleared`).")
+    state_at: str | None = Field(description="The ledger time of the line that set a state other than queued; None "
+                                             "while queued.")
+    turn: str | None = Field(description="The turn whose `inbox.shown` delivered it; None otherwise.")
+    reason: str | None = Field(description="The `inbox.cleared` reason it was not delivered; None otherwise.")
 
 
 class UnitUpdate(_Model):
@@ -75,6 +91,8 @@ class UnitUpdate(_Model):
                                                         "of the row that set it; a status shown only because the "
                                                         "run reads dead keeps the time of the last row that set "
                                                         "one.")
+    steers: list[UnitSteer] = Field(default_factory=list, description="The steers the human sent it, in the order "
+                                                                      "first sent, each with where it stands.")
 
 
 LaunchState = Literal["starting", "checking", "refused", "started"]

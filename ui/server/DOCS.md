@@ -115,7 +115,13 @@ and keys it reads are module constants.
   turn writes no turn line). While the run reads dead (no end, its process gone: a kill writes no
   `unit.end`), a unit working or waiting reads `stopped`, `stopped_by` None, and reads as its rows left it
   once the process lives again (a resume; main's round-3 ruling 3); a parent's stop stays final. Spend: `cost.call`
-  `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped. `since` (row SV of
+  `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped. `steers` (row H5 of
+  ui_harness, `UnitSteer`): the steers the human sent the unit, in the order first put, from its inbox lines
+  (`_steer_row`, keyed by the line's `to`): an `inbox.put` with `from` human and `kind` steer opens one `queued`
+  (`sent_at` its `created_at`; a later put of the same `msg_id`, a `requeued` one, queues it again, `turn` and
+  `state_at` cleared); `inbox.shown` naming its id makes it `delivered` (`turn`, `state_at`); `inbox.cleared`
+  naming it `not_delivered` (`reason`, `state_at`). A report, a peer's message, a human reply and a notice reach
+  the same inbox and are no steer. `since` (row SV of
   ui_attention): the `created_at` of the row at which the status the rows give last changed; a status liveness
   alone changes (`set_alive`: a working unit of a run reading dead shows `stopped`) keeps that row's time, so
   liveness changes no `since` (a run with an end reads the same alive or not). What model a unit runs (row M1 of
@@ -478,3 +484,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - 2026-12-16 — Row H2 of ui_harness: the fold reads an agent's `runtime` from its `unit.spawn` line (a later turn start or
   `session.open` refines it); `LinkUpdate` gains `runtime`, the coder's harness from the link's latest
   `coder.session_start`, None when unnamed. OpenAPI and `api.ts` regenerated.
+- 2026-12-16 — Row H5 of ui_harness (a steer looked dropped once the panel closed): `UnitUpdate.steers`
+  (`UnitSteer {msg_id, text, sent_at, state, state_at, turn, reason}`), folded from the unit's `inbox.put`,
+  `inbox.shown` and `inbox.cleared` lines, the human's steers only. OpenAPI and `api.ts` regenerated.
