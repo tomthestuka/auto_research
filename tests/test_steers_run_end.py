@@ -101,7 +101,6 @@ class _SteersWhileReading:
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="row H6: a finished run leaves a pending steer queued forever")
 def test_h6_a_steer_pending_when_the_run_finishes_is_cleared_before_its_agents_end(tmp_path, monkeypatch):
     """The human steers the root while reading its filed report, then answers "done": no step of the root reads
     the steer (the steer wakes no idle seat) and the run finishes. At its end the steer is recorded cleared,
