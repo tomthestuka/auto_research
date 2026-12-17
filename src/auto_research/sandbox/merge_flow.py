@@ -2620,9 +2620,10 @@ class AuthoringSession:
         killed; a queued one runs nothing), its candidate-environment tools are closed (a solve or
         build under way is killed), and from then on ``run_ci`` and the environment tools answer
         ``guard.stop.NOT_RUN`` and record no ``coder.ci.start``. The coder's program is interrupted
-        (``CodingPipeline.interrupt``, started eagerly so it reads the turn in flight inside this call, never
-        awaited: its turn in flight ends, so it makes no further model request), then its drive is cancelled. The disconnect, the tree's reset and the
-        patch stay with :meth:`aclose`, in the run's teardown."""
+        (``CodingPipeline.interrupt``, started eagerly so it reads the turn in flight inside this call,
+        never awaited: its turn in flight ends, so it makes no further model request), then its drive
+        is cancelled. The disconnect, the tree's reset and the patch stay with :meth:`aclose`, in the
+        run's teardown."""
         if self._halted:
             return
         self._halted = True
