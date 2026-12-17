@@ -1,7 +1,7 @@
 // Contract C, one typed call per endpoint (row F). URLs are absolute, built on window.location.origin.
 import { useAuth } from '@/store/auth'
 import type {
-  AnswerBody, Channel, DesignSchemas, Launched, LinkActivity, Models, Problem, RunListItem, SteerBody, StatusBody,
+  AnnounceBody, AnswerBody, Channel, DesignSchemas, Launched, LinkActivity, Models, Problem, RunListItem, SteerBody, StatusBody,
   TalkReply, Templates, Topology, UnitSession,
 } from '@/types/api'
 import type { DesignCheck, DesignLaunch } from '@/types/view'
@@ -71,6 +71,8 @@ export async function launchRun(body: DesignLaunch): Promise<Launched> { return 
 /** 202 → {run_id}; a refusal → ApiError (404 or 409) whose body is `{reason}`. */
 export async function resumeRun(runId: string): Promise<Launched> { return post(`/api/runs/${seg(runId)}/resume`) }
 export async function answer(runId: string, body: AnswerBody): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/answer`, body) }
+/** The human's words to every live agent of the team (the dock's box; module announce). */
+export async function announce(runId: string, body: AnnounceBody): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/announce`, body) }
 export async function steer(runId: string, body: SteerBody): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/steer`, body) }
 export async function status(runId: string, body: StatusBody): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/status`, body) }
 export async function stop(runId: string): Promise<TalkReply> { return post(`/api/runs/${seg(runId)}/stop`) }

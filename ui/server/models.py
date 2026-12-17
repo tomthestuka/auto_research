@@ -21,7 +21,7 @@ from auto_research.schemas.run_view import BoxSegment, PlainSegment, Problem, Ru
 # What the list and a session extend (row SV of ui_attention): the runtime's models stay as run_access returns them.
 from auto_research.schemas.run_view import RunSummary, SessionEntry
 
-__all__ = ["Activity", "AnswerBody", "BoxSegment", "CheckBody", "Command", "ConversationEntry", "DesignSchemas",
+__all__ = ["Activity", "AnnounceBody", "AnswerBody", "BoxSegment", "CheckBody", "Command", "ConversationEntry", "DesignSchemas",
            "Duplicate", "LaunchBody", "LaunchCheck", "LaunchUpdate", "Launched", "LinkActivity", "LinkEntry", "LinkSubmission",
            "LinkUpdate", "Models", "PlainSegment", "Problem", "Problems", "Refused",
            "RunListItem", "RunMark", "RunState", "RunUpdate", "Segment", "StatusBody", "SteerBody", "StopStep", "StopUpdate",
@@ -47,9 +47,10 @@ class RunUpdate(_Model):
 
 
 class UnitSteer(_Model):
-    """One steer the human sent a unit, as its ledger lines record it (row H5 of ui_harness): ``inbox.put``
-    (``from`` human, ``kind`` steer) queues it; ``inbox.shown`` naming its id delivers it; ``inbox.cleared``
-    naming it ends it undelivered; a ``requeued`` put queues it again."""
+    """One message the human sent a unit, as its ledger lines record it (row H5 of ui_harness): a steer to it,
+    or its copy of an announcement to the whole team (module announce). ``inbox.put`` (``from`` human, ``kind``
+    steer or announcement) queues it; ``inbox.shown`` naming its id delivers it; ``inbox.cleared`` naming it ends
+    it undelivered; a ``requeued`` put queues it again."""
 
     msg_id: str = Field(description="The inbox id its `inbox.put` recorded.")
     text: str = Field(description="The text the human sent, as recorded.")
@@ -60,6 +61,9 @@ class UnitSteer(_Model):
                                              "while queued.")
     turn: str | None = Field(description="The turn whose `inbox.shown` delivered it; None otherwise.")
     reason: str | None = Field(description="The `inbox.cleared` reason it was not delivered; None otherwise.")
+    kind: Literal["steer", "announcement"] = Field(default="steer", description="`steer`: sent to this unit "
+                                                   "alone; `announcement`: this unit's copy of the human's words to "
+                                                   "the whole team.")
 
 
 class UnitUpdate(_Model):
@@ -210,7 +214,7 @@ ReplySource = Literal["ui", "telegram", "cli"]
 #: the notice a refused resume leaves (its text the run's own words).
 RunMark = Literal["started", "resumed", "finished", "stopped", "failed", "refused"]
 #: A human's command (``hitl.commands``; ``/`` alone is ``help``).
-Command = Literal["status", "steer", "stop", "help"]
+Command = Literal["status", "steer", "announce", "stop", "help"]
 
 
 class ConversationEntry(_Model):
@@ -349,6 +353,10 @@ class Problems(_Model):
 class AnswerBody(_Model):
     query_id: str
     text: str
+
+
+class AnnounceBody(_Model):
+    text: str = Field(description="The human's words to every live agent of the team.")
 
 
 class SteerBody(_Model):

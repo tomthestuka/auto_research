@@ -1,8 +1,9 @@
 // Row A of module ui_attention (tmp_plan_module_ui_attention.md, "Two levels, two places"): the right dock is the
 // run level, always: the thread with the human, never tabbed with a unit. An open question or a report awaiting
-// a reply stays in the thread, marked "waiting for you", and the one message box at the dock's foot answers it
-// (module ui_dock, the user's ruling 2026-12-17: no "Needs you" card); the root node, the run's sidebar entry and
-// the document title carry it. Run dividers from the server's `run` entries; steer notices stay out of the thread;
+// a reply stays in the thread, marked "waiting for you" (module ui_dock, the user's ruling 2026-12-17: no "Needs
+// you" card), with a Reply that opens its asker's panel; the one message box at the dock's foot tells the whole
+// team and answers nothing (module announce, the user's ruling 2026-12-17: "make them all announce. replies in each
+// agent's window"); the root node, the run's sidebar entry and the document title carry it. Run dividers from the server's `run` entries; steer notices stay out of the thread;
 // the composer's chips go; "/" opens the palette; a typed `/steer` opens the agent's inspector with the words
 // placed, unsent (main's ruling 3).
 import { act, screen, waitFor, within } from '@testing-library/react'
@@ -19,8 +20,11 @@ import { observed, setInView } from '@/test/intersection'
 const question = f.conversation[0]
 const report = f.conversation[1]
 const plain = (text: string) => [{ type: 'plain' as const, text }]
-/** The box names whom it answers while a question or report waits: its placeholder. */
-const answering = async (placeholder: string) => waitFor(async () => expect(await message()).toHaveAttribute('placeholder', placeholder))
+/** The dock box's placeholder: it tells the whole team, whatever waits (module announce). */
+const TELL = 'Tell the team… (/ for commands)'
+const placeheld = async (placeholder: string) => waitFor(async () => expect(await message()).toHaveAttribute('placeholder', placeholder))
+const announced = () => requestsTo('POST', '/api/runs/r-live/announce')
+const answered = () => requestsTo('POST', '/api/runs/r-live/answer')
 const location = () => screen.getByTestId('location').textContent
 
 describe('row A — the dock and what needs you', () => {
@@ -41,7 +45,7 @@ describe('row A — the dock and what needs you', () => {
     const conv = await conversation()
     await within(conv).findByText(/confirm this run's human-response channel/)
     expect(conv).toHaveTextContent(/answer it on the run's channel/)
-    await answering('Type / for commands')
+    await placeheld(TELL)
     act(() => setInView(false))
     expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
   })
@@ -83,24 +87,25 @@ describe('row A — the dock and what needs you', () => {
     expect(location()).toBe('/runs/r-live')
   })
 
-  // main's ruling (2026-12-08): only /status, /stop and /steer are commands; any other text starting with "/" is an
-  // answer, sent unchanged, no hint (was: "an unknown command is answered under the box")
-  test('A7 a text starting with "/" that names no command is the answer: "/home is full" reaches the root', async () => {
+  // main's ruling (2026-12-08): only /status, /stop and /steer are commands; any other text starting with "/" is
+  // plain words, sent unchanged, no hint; the user's ruling 2026-12-17 (module announce): the dock box tells the
+  // team, so such words are announced, never an answer (was: "/home is full" answered the root's open question)
+  test('A7 a text starting with "/" that names no command is plain words: "/home is full" is told to the team', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.type(await message(), '/home is full{Enter}')
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q1', text: '/home is full' }))
+    await waitFor(() => expect(announced()[0]?.body).toEqual({ text: '/home is full' }))
+    expect(answered()).toHaveLength(0)
     expect(within(await conversation()).queryByText(/Unknown command|is not a command/)).not.toBeInTheDocument()
   })
 
-  test('A7 such a text with nothing waiting is no command either: the box says nothing waits', async () => {
+  test('A7 such a text with nothing waiting is told to the team too: no hint, no command (was: "Nothing is waiting")', async () => {
     const { conn, user } = await openRun('/runs/r-live')
     conn.send('conversation', 300, { ...question, open: false })
-    await answering('Type / for commands')
+    await within(await conversation()).findByText('answered')
     await user.type(await message(), '/foo{Enter}')
-    const hint = await within(await conversation()).findByRole('status')
-    expect(hint).toHaveTextContent(/Nothing is waiting for your answer/)
-    expect(hint).not.toHaveTextContent(/Unknown command/)
-    expect(requestsTo('POST', /\/api\/runs\/r-live\//)).toHaveLength(0)
+    await waitFor(() => expect(announced()[0]?.body).toEqual({ text: '/foo' }))
+    expect(within(await conversation()).queryByText(/Nothing is waiting|Unknown command/)).not.toBeInTheDocument()
+    expect(requestsTo('POST', /\/api\/runs\/r-live\/(answer|steer|status|stop)$/)).toHaveLength(0)
   })
 
   test('A8 the run\'s own lines are dividers in the thread', async () => {
@@ -175,8 +180,9 @@ describe('row A — added after the code (review ui_attention_A.md)', () => {
     expect(within(again).getByRole('textbox', { name: 'Steer a1' })).toHaveValue('use 2-8 keV')
   })
 
-  test('F2 words begun for one question never answer the question that replaced it (guard)', async () => {
-    // guard: `typedFor` predates module ui_dock; rewritten for the box at the dock's foot
+  test('F2 words typed in the dock while the question changes answer neither question: they are told to the team', async () => {
+    // the user's ruling 2026-12-17 (module announce): the dock answers nothing; the `typedFor` guard moved to the
+    // asker's panel (Announce.test.tsx N6). Was: the dock kept the words and answered the new question
     const { conn, user } = await openRun('/runs/r-live')
     const conv = await conversation()
     await within(conv).findByText(/Which energy band/)
@@ -185,11 +191,8 @@ describe('row A — added after the code (review ui_attention_A.md)', () => {
     conn.send('conversation', 301, { ...question, seq: 12, query_id: 'q2', text: plain('Shall I stop the fit?') })
     await within(conv).findByText('Shall I stop the fit?')
     await user.type(await message(), '{Enter}')
-    expect(await within(conv).findByRole('status')).toHaveTextContent(/new question while you typed/)
-    expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(0)
-    expect(await message()).toHaveValue('Use 2-8 keV.')
-    await user.type(await message(), '{Enter}')
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q2', text: 'Use 2-8 keV.' }))
+    await waitFor(() => expect(announced()[0]?.body).toEqual({ text: 'Use 2-8 keV.' }))
+    expect(answered()).toHaveLength(0)
   })
 
   test('F3 a /steer into an open inspector adds its words after the steer box\'s own', async () => {
@@ -240,8 +243,9 @@ describe('module ui_attention — added after the code (review ui_attention.md f
 })
 
 // Module ui_dock (tmp_plan_module_ui_dock.md; the user's ruling 2026-12-17): the "Needs you" card goes. The open
-// question or report stays in the thread, marked "waiting for you"; the one message box stays at the dock's foot,
-// naming whom it answers; scrolled out of view, the open entry is one click away through a chip above the box.
+// question or report stays in the thread, marked "waiting for you", answered through its Reply in the asker's panel
+// (module announce, the user's ruling 2026-12-17); the one message box stays at the dock's foot and tells the team;
+// scrolled out of view, the open entry is one click away through a chip above the box.
 describe('row D — what waits for you stays in the thread', () => {
   const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING
   const asked = 'Which energy band should the fit use?'
@@ -256,21 +260,26 @@ describe('row D — what waits for you stays in the thread', () => {
     expect(conv).not.toHaveTextContent(/pinned above/)
   })
 
-  test('D2 the one box sits at the dock\'s foot under the thread, naming whom it answers; Enter answers by the query id', async () => {
+  test('D2 the one box sits at the dock\'s foot under the thread and tells the team, a question open or not', async () => {
+    // the user's ruling 2026-12-17 (module announce); was: the box named whom it answered and Enter answered q1
     const { user } = await openRun('/runs/r-live')
     const conv = await conversation()
     const last = await within(conv).findByText(/now try 2-8 keV/)
-    await answering('Answer reviewer…')
+    await placeheld(TELL)
     const box = await message()
     expect(screen.getAllByRole('textbox', { name: 'Message' })).toHaveLength(1)
     expect(last.compareDocumentPosition(box) & FOLLOWS).toBeTruthy()
     expect(within(conv).getByText(asked).compareDocumentPosition(box) & FOLLOWS).toBeTruthy()
-    expect(conv).toHaveTextContent('Enter answers reviewer')
+    expect(conv).toHaveTextContent('Enter tells every agent of the team')
+    expect(within(conv).getByRole('button', { name: 'Reply to reviewer' })).toBeInTheDocument()
     await user.type(box, 'Use 2-8 keV.{Enter}')
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q1', text: 'Use 2-8 keV.' }))
+    await waitFor(() => expect(announced()[0]?.body).toEqual({ text: 'Use 2-8 keV.' }))
+    expect(answered()).toHaveLength(0)
   })
 
-  test('D3 a report awaiting the reply stays in the thread with its version and its one Open link; the box answers it', async () => {
+  test('D3 a report awaiting the reply stays in the thread with its version and its one Open link; its Reply answers it', async () => {
+    // the user's ruling 2026-12-17 (module announce): the reply is written in the reporter's panel, not the dock
+    viewport(1440)
     const { conn, user } = await openRun('/runs/r-live')
     const conv = await conversation()
     conn.send('conversation', 300, { ...question, open: false })
@@ -282,8 +291,14 @@ describe('row D — what waits for you stays in the thread', () => {
     const links = within(conv).getAllByRole('link', { name: /Open/ })
     expect(links).toHaveLength(1)
     expect(links[0]).toHaveAttribute('href', expect.stringContaining('/reports/1/report.html'))
-    await user.type(await message(), 'done{Enter}')
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'report-v1', text: 'done' }))
+    await user.click(within(conv).getByRole('button', { name: 'Reply to reviewer' }))
+    const panel = await screen.findByRole('region', { name: 'Session reviewer' })
+    const box = within(panel).getByRole('textbox', { name: 'Answer reviewer' })
+    expect(box).toHaveAttribute('placeholder', 'Reply to reviewer\'s report…')
+    expect(panel).toHaveTextContent('Enter replies to reviewer\'s report v1')
+    await user.type(box, 'done{Enter}')
+    await waitFor(() => expect(answered()[0]?.body).toEqual({ query_id: 'report-v1', text: 'done' }))
+    expect(announced()).toHaveLength(0)
   })
 
   test('D4 the box stays the one element while questions open and close: its focus and words stay', async () => {
@@ -291,17 +306,18 @@ describe('row D — what waits for you stays in the thread', () => {
     const conv = await conversation()
     await within(conv).findByText(/now try 2-8 keV/)
     conn.send('conversation', 300, { ...question, open: false })
-    await answering('Type / for commands')
+    await waitFor(() => expect(within(conv).queryByRole('button', { name: /^Reply to/ })).not.toBeInTheDocument())
     const box = await message()
     await user.type(box, 'draft')
     conn.send('conversation', 301, { ...question, seq: 12, query_id: 'q2', text: plain('Shall I stop the fit?') })
     await within(conv).findByText('Shall I stop the fit?')
-    await waitFor(() => expect(box).toHaveAttribute('placeholder', 'Answer reviewer…'))
+    await within(conv).findByRole('button', { name: 'Reply to reviewer' })
+    expect(box).toHaveAttribute('placeholder', TELL)
     expect(await message()).toBe(box)
     expect(box).toHaveFocus()
     expect(box).toHaveValue('draft')
     conn.send('conversation', 302, { ...question, seq: 12, query_id: 'q2', open: false, text: plain('Shall I stop the fit?') })
-    await waitFor(() => expect(box).toHaveAttribute('placeholder', 'Type / for commands'))
+    await waitFor(() => expect(within(conv).queryByRole('button', { name: /^Reply to/ })).not.toBeInTheDocument())
     expect(await message()).toBe(box)
     expect(box).toHaveFocus()
     expect(box).toHaveValue('draft')
@@ -322,8 +338,9 @@ describe('row D — what waits for you stays in the thread', () => {
     const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
     await user.click(chip)
     expect(scrolled.mock.contexts.some((el) => (el as Element).contains(question) && !(el as Element).contains(reply))).toBe(true)
-    // the chip may go once the entry shows: keyboard focus lands in the box, not on the page's body
-    expect(await message()).toHaveFocus()
+    // the chip may go once the entry shows: keyboard focus lands on the entry's Reply, not on the page's body
+    // (module announce: the dock's box answers nothing; was: focus to the box)
+    expect(within(conv).getByRole('button', { name: 'Reply to reviewer' })).toHaveFocus()
     act(() => setInView(true))
     await waitFor(() => expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument())
   })
@@ -351,7 +368,7 @@ describe('row D — what waits for you stays in the thread', () => {
     act(() => setInView(false))
     await within(conv).findByRole('button', { name: 'reviewer asks · jump' })
     conn.send('conversation', 300, { ...f.conversation[0], open: false })
-    await answering('Type / for commands')
+    await within(conv).findByText('answered')
     act(() => setInView(false))
     expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
   })
@@ -372,5 +389,23 @@ describe('row D — what waits for you stays in the thread', () => {
     expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
     act(() => setInView(false))
     expect(await within(conv).findByRole('button', { name: 'reviewer asks · jump' })).toBeInTheDocument()
+  })
+})
+
+// Module announce (the user's ruling 2026-12-17), added after the code: a Reply addresses its own entry, even with
+// a later one of the same agent open.
+describe('module announce — added after the code', () => {
+  test('a Reply on an earlier open question answers that question, though a later one of the same agent waits too', async () => {
+    viewport(1440)
+    const { conn, user } = await openRun('/runs/r-live')
+    conn.send('conversation', 301, { ...question, seq: 12, query_id: 'q2', text: plain('Shall I stop the fit?') })
+    const conv = await conversation()
+    await within(conv).findByText('Shall I stop the fit?')
+    const replies = within(conv).getAllByRole('button', { name: 'Reply to reviewer' })
+    expect(replies).toHaveLength(2)
+    await user.click(replies[0])
+    const panel = await screen.findByRole('region', { name: 'Session reviewer' })
+    await user.type(within(panel).getByRole('textbox', { name: 'Answer reviewer' }), '2-8 keV{Enter}')
+    await waitFor(() => expect(answered()[0]?.body).toEqual({ query_id: 'q1', text: '2-8 keV' }))
   })
 })

@@ -380,6 +380,15 @@ def _watch(page: Any) -> None:
     page.on("console", console)
 
 
+def reply_to(page: Any, asker: str, words: str) -> None:
+    """Answer ``asker``'s entry awaiting the human as the page does (module announce, the user's ruling
+    2026-12-17): its latest Reply in the thread opens the asker's panel, whose box answers it."""
+    page.get_by_role("region", name="Conversation").get_by_role("button", name=f"Reply to {asker}").last.click()
+    session = page.get_by_role("region", name=f"Session {asker}")
+    session.get_by_role("textbox", name=f"Answer {asker}").fill(words)
+    session.get_by_role("button", name=f"Answer {asker}").click()
+
+
 def csp_violations(page: Any) -> list[str]:
     """The live list of every CSP violation ``page`` reported (a page of a ``Site.open`` context is watched
     from its creation; any other from this call on)."""

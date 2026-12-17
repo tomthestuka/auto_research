@@ -105,12 +105,14 @@ describe('row R — run view', () => {
     expect(conv).toHaveTextContent(/telegram/i)
   })
 
-  test('R5 plain text answers the open question', async () => {
+  test('R5 plain text in the dock is told to the team, a question open or not', async () => {
+    // the user's ruling 2026-12-17 (module announce); was: plain text answered the open question
     const { user } = await open('/runs/r-live')
     await user.type(await message(), 'Use 2-8 keV.')
     await user.click(within(await conversation()).getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(1))
-    expect(requestsTo('POST', '/api/runs/r-live/answer')[0].body).toEqual({ query_id: 'q1', text: 'Use 2-8 keV.' })
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/announce')).toHaveLength(1))
+    expect(requestsTo('POST', '/api/runs/r-live/announce')[0].body).toEqual({ text: 'Use 2-8 keV.' })
+    expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(0)
   })
 
   test('R5 the launch ping from preflight is shown read-only: no answer box takes it (row LV6b-P)', async () => {
@@ -122,16 +124,18 @@ describe('row R — run view', () => {
     expect(conv).toHaveTextContent(/answer it on the run's channel/)
     expect(within(conv).queryByText(/answers preflight/)).not.toBeInTheDocument()
     expect(await message()).not.toHaveAttribute('placeholder', expect.stringMatching(/preflight/))
+    // the user's ruling 2026-12-17 (module announce): the box tells the team; was: it answered q1, the ping skipped
     await user.type(await message(), 'Use 2-8 keV.{Enter}')
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(1))
-    expect(requestsTo('POST', '/api/runs/r-live/answer')[0].body).toEqual({ query_id: 'q1', text: 'Use 2-8 keV.' })
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/announce')).toHaveLength(1))
+    expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(0)
   })
 
-  test('R5 a refused answer shows its reason', async () => {
-    server.use(http.post('*/api/runs/:runId/answer', () => HttpResponse.json({ reason: 'the question is no longer open' }, { status: 409 })))
+  test('R5 a refused announcement shows its reason', async () => {
+    // module announce: the dock box announces (was: a refused answer)
+    server.use(http.post('*/api/runs/:runId/announce', () => HttpResponse.json({ reason: 'nothing runs to read it' }, { status: 409 })))
     const { user } = await open('/runs/r-live')
     await user.type(await message(), 'late{Enter}')
-    expect(await screen.findByText('the question is no longer open')).toBeInTheDocument()
+    expect(await screen.findByText('nothing runs to read it')).toBeInTheDocument()
   })
 
   test('R5 a finished run\'s conversation is read-only', async () => {
@@ -206,11 +210,12 @@ describe('row R — added after the code (review ui_web_R.md)', () => {
     expect(requestsTo('POST', /\/answer$/)).toHaveLength(0)
   })
 
-  test('R5 a refused answer keeps its words in the box', async () => {
-    server.use(http.post('*/api/runs/:runId/answer', () => HttpResponse.json({ reason: 'the question is no longer open' }, { status: 409 })))
+  test('R5 a refused announcement keeps its words in the box', async () => {
+    // module announce: the dock box announces (was: a refused answer)
+    server.use(http.post('*/api/runs/:runId/announce', () => HttpResponse.json({ reason: 'nothing runs to read it' }, { status: 409 })))
     const { user } = await open('/runs/r-live')
     await user.type(await message(), 'late{Enter}')
-    await screen.findByText('the question is no longer open')
+    await screen.findByText('nothing runs to read it')
     expect(await message()).toHaveValue('late')
   })
 

@@ -102,8 +102,13 @@ SOURCES = frozenset({"ui", "telegram", "cli"})
 #: Definitions shown as their own kind of node (ruling 7); every other is a team unit.
 KINDS = {"overseer": "overseer", "colead": "colead"}
 #: The commands a ``hitl.command`` line names (``hitl.commands.dispatch_command``; a bare ``/`` is ``help``).
-COMMANDS = frozenset({"status", "steer", "stop", "help"})
+COMMANDS = frozenset({"status", "steer", "announce", "stop", "help"})
 STEER = "steer"
+#: The human's words to the whole team (``hitl.commands.announce_command``): one human line in the thread; the
+#: run's reply to it is that line's outcome, read per unit among its steers (:data:`HUMAN_PUTS`), no line of its own.
+ANNOUNCE = "announce"
+#: The inbox kinds a human put keeps among a unit's steers: a steer, and its copy of an announcement.
+HUMAN_PUTS = frozenset({STEER, "announcement"})  # run_control.ANNOUNCEMENT
 #: The line the run's notice to the human is recorded as (``hitl.edge``): the stop's landing checklist is one.
 HITL_NOTICE = "hitl.notice"
 #: A unit's inbox lines (``run_control.INBOX_PUT``, ``INBOX_SHOWN``, ``INBOX_CLEARED``): a put queues a text, a
@@ -300,19 +305,20 @@ class RunView:
 
     def _steer_row(self, event: str, data: Mapping[str, Any]) -> list[tuple[str, Any]]:
         """Fold an inbox line into the human's steers to the unit it names (``to``); return the unit's key.
-        A put from the human of kind steer opens one queued (a put of an id it holds, a ``requeued`` one,
-        queues it again); a shown line delivers the ids it names in its ``turn``; a cleared line ends them
-        not delivered with its ``reason``. Every other text an inbox takes is no steer and is not kept."""
+        A put from the human of kind steer or announcement (:data:`HUMAN_PUTS`) opens one queued, its kind
+        kept (a put of an id it holds, a ``requeued`` one, queues it again); a shown line delivers the ids it
+        names in its ``turn``; a cleared line ends them not delivered with its ``reason``. Every other text an
+        inbox takes is not the human's and is not kept."""
         to = data.get("to")
         if event not in (INBOX_PUT, INBOX_SHOWN, INBOX_CLEARED) or not isinstance(to, str):
             return []
         steers = self._steers.setdefault(to, {})
         if event == INBOX_PUT:
             msg_id = _text(data.get("msg_id"))
-            if msg_id is None or data.get("from") != HUMAN or data.get("kind") != STEER:
+            if msg_id is None or data.get("from") != HUMAN or data.get("kind") not in HUMAN_PUTS:
                 return []
             steer = steers.setdefault(msg_id, {"msg_id": msg_id, "text": str(data.get("text") or ""),
-                                               "sent_at": self._at})
+                                               "sent_at": self._at, "kind": data["kind"]})
             steer.update(state="queued", state_at=None, turn=None, reason=None)
             return [("unit", to)]
         named = [steers[i] for i in data.get("msg_ids") or () if isinstance(i, str) and i in steers]
@@ -576,7 +582,7 @@ class RunView:
                 self._steer_to = to
             return [self._entry(row, "notice", sender=HUMAN, source=_source(data), command=command, to=to,
                                 text=self._said(data.get("text")))]
-        if event == "hitl.command.reply" and data.get("reply"):
+        if event == "hitl.command.reply" and data.get("reply") and _command(data) != ANNOUNCE:
             command = _command(data)
             return [self._entry(row, "notice", sender="run", command=command,
                                 to=self._steer_to if command == STEER else None, text=self._said(data.get("reply")))]

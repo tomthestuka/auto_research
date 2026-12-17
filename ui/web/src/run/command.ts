@@ -1,8 +1,9 @@
 // The run's typed commands (module ui_attention, rows A and P; call C-1): one handler for the thread's composer
 // and the palette's "Run /…" item. `/status [question]` asks the run, `/stop` opens the page's stop confirmation,
 // `/steer <agent> <text>` opens that agent's inspector with the words in its steer box, unsent (main's ruling 3);
-// any other text, one starting with "/" included, is no command: the composer sends it as the answer, unchanged
-// (main's ruling, 2026-12-08: only the commands' own names are commands).
+// any other text, one starting with "/" included, is no command: the composer tells it to the team, unchanged
+// (main's ruling, 2026-12-08: only the commands' own names are commands; module announce, the user's ruling
+// 2026-12-17: the dock's words are announced).
 import type { UnitUpdate } from '@/types/api'
 
 /** The commands, named in every hint. */
