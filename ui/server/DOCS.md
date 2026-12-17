@@ -118,7 +118,13 @@ and keys it reads are module constants.
   `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped. `since` (row SV of
   ui_attention): the `created_at` of the row at which the status the rows give last changed; a status liveness
   alone changes (`set_alive`: a working unit of a run reading dead shows `stopped`) keeps that row's time, so
-  liveness changes no `since` (a run with an end reads the same alive or not).
+  liveness changes no `since` (a run with an end reads the same alive or not). What model a unit runs (row M1 of
+  ui_launch_nav): `provider` is its latest `cost.call` (by `data.instance`) whose `data.role` is not `coder`
+  (the pipeline books its coder's calls under the holder's instance with role `coder`: they belong to the link,
+  not to the holder; the spend still counts in `cost_usd`); `model_id` its latest `unit.turn.start`
+  `data.model` (by actor), else its latest such `cost.call`'s `model`; `runtime` its latest `session.open`
+  `data.runtime` or `unit.turn.start` `data.runtime` (by actor): None where neither names it, never inferred.
+  `model` stays the member its spawn recorded.
 - Run (row S1b, main's round-2 ruling 8): its state is `run_access.run_summary`'s, read from the rows alone.
   The run has an **end** when the last row read is a `run.end` (`monitor.events.RUN_END`, the line a run's
   process writes last): its state is then the last `run.end` whose `status` is not `refused` (`finished`,
@@ -138,6 +144,62 @@ and keys it reads are module constants.
   its `run.resume.refused` and its `run.end refused`, as `run_summary` does (F7); a line written after
   `run.end` would read the run `died` in both readers (row L's contract: `run.end` is the last line, F8).
   Spend: the last row's `cost_usd_total`.
+- Launch (row L2 of ui_launch_nav): the rows before the run's first `run.start` fold into one `launch` entity
+  (`LaunchUpdate {state, checks: [LaunchCheck {name, result, note}], passed, total, error}`). The first row of any
+  kind makes it (`starting`, no check: the store's start comes first); `preflight.<name>`
+  (`preflight.Preflight.run_checklist`) adds a check (`ok` True `passed`, with a `warning` `warning` (its note the
+  warning), False `failed` (its note the `error`), None `not_run` (its `note`)) and state `checking`;
+  `preflight.summary` sets `passed` and `total`; a `run.end` `refused` or `failed` sets `refused` and its `error`;
+  any row after a refused end (a launch again under the id) starts a fresh list; `run.start` sends `started`
+  once. Each change is sent; the snapshot (after the run, before the units) holds the launch only while the run
+  has not started, and rows after the first `run.start` (a resume's checks) send none.
+- Links (row K1 of ui_launch_nav): `pipeline.link.open` (actor the holder; `group`, `brief_id`, `toolkit`, `coder`)
+  opens a `link` entity, id `<group>#<brief_id>`; every later line of the session carries the same `group` and
+  `brief_id` (the session's tagging monitor; checked on the freeze suite's chain ledger: `gate.result`,
+  `review.result` and `commit` all carry `group`, `brief_id` and `link`, so two parallel links of a holder stay
+  apart) and says what changed. Its `number` is the count of the holder's `pipeline.link.open` lines up to its own,
+  run-wide (production's co-lead numbering, `Chain._open_colead`; pinned by a test calling it), so it is unique per
+  holder across the holder's turns and is the one the person sees; the `link` its coder lines carry restarts in each
+  turn (`coder.session_start` gives it, `tag` in the fold: the key of the link's spend). Its `colead` is
+  `colead_of(holder, number)` (`units.colead.colead_instance`'s format, copied, pinned by a test), set at the open,
+  and that co-lead unit's `UnitUpdate.link` names the link (`parent` stays its holder). `call` and `brief_index`
+  (row W7): the holder writes `pipeline.chain.filing {call, first}` before each `author_chain` call runs; the link
+  opened by the holder's group named after that call (the segment `merge_queue.link_name` makes of its id, `.<k>`
+  for the k-th group of the call: `fold._segment`, pinned) takes its `call` and the index of its brief in the
+  call's `links` (the `spec<n>` number less `first`); None when no filing names the group. `last_seq`: the sequence
+  of the link's latest `coder.text`, `coder.tool_use` or `coder.tool_result` line (each such line sends the link, so
+  the web refetches the activity exactly then). Status: `coding` at open, a new session
+  (a resume's restore) and a rejection; `checking` from `coder.ci.start` (back to `coding` at `coder.ci.result`) and
+  `gate.start`; `reviewing` once the gate passed or the co-lead approved; `committed` at `commit` (its `commit_sha`),
+  or at a `link_record` or a `link.reopen` that adopts one; `stopped` for the groups a `pipeline.chain.stopped`
+  names (or a `link_record` `stopped`); `failed` at `coder.start_failed` (the coding program never started);
+  `closed` at any other `analyst.tool.link_record` (ended with no commit). An ended link changes only through a new
+  session or a reopen. A restart's gate on the tree of a link that waited in the merge queue
+  (`Chain._land_again`, written after `run.resume` and before the link's own `pipeline.link.reopen` line) is the
+  approved submission's gate again: while a link is restoring (after a `run.resume`, until its `link.reopen`) a
+  `gate.start` or `gate.result` on a link whose last submission the co-lead approved updates that submission and
+  opens none; after the reopen line a gate is the driven coder's next submission. A submission is opened by
+  `gate.start` or `gate.result`: `gate` `passed`/`rejected` (its
+  `failing` the `failing_checks`, else the first line of the reason), `review` `approved`/`rejected` (its `issues`)
+  on the latest submission the gate passed; the pipeline writes nothing for a `submit_for_review` met by a closed
+  link, so a cap of one gives one submission. `cost_usd`: the sum of `cost.call` with role `coder` whose `group`
+  and `link` (the turn's own, above) match (row R2 of ui_launch_nav books them so; None while no booked call names the link). The snapshot
+  sends links after the units, in the order they opened.
+- Stop (row S1 of ui_launch_nav, user report 7): one `stop` entity per run, `StopUpdate {state requested|stopping|
+  stopped|ended|cleared, steps [StopStep {kind requested|accepted|unit_ended|link_closed|notice|ended, at, text,
+  unit, source}]}`, `at` the row's `created_at`. A `hitl.command` stop opens it (`requested`, `source`); the
+  `hitl.command.reply` for stop answers it (step `accepted`, its `text` the reply, state `stopping`: production
+  accepts every /stop, one sent to a run already stopping or ending on a failure is answered "already stopping" or
+  "already ending" as accepted, so the fold has no refused state); while it is `requested` or `stopping`, every `unit.end`
+  (`unit_ended`, its `instance` and `reason`, in ledger order), `pipeline.chain.stopped` (`link_closed`, its
+  `holder`, the line's summary) and `hitl.notice` (`notice`, its text, the landing checklist) adds a step; a
+  `run.end` ends it, step `ended` (its `text` the end's `error`): state `stopped` for status `stopped`, `ended` for
+  any other status the stop met (a failure the run was already ending on, a finish); an end a resume attempt
+  refused (`refused`) closes nothing. A /stop sent while one is closing adds nothing (the run answers it already
+  stopping); one after the stop ended starts a new entity. `run.resume` clears it: the snapshot holds
+  no stop and the stream sends one last `stop` update with state `cleared` and no steps (a state outside the
+  closed set a snapshot holds). The run's own state is untouched: `RunUpdate.state` reads `running` until the
+  run's `run.end`. The snapshot sends the stop after the links.
 - Conversation: `channel.message` to `human` -> `question`, closed (re-sent) by `channel.reply*` or an
   `inbox.put` of `answer/<id>`; `channel.reply` -> `reply` (sender `human`, its `source`); the reply's
   timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
@@ -149,13 +211,18 @@ and keys it reads are module constants.
   last steer line's. The run's own lines (row SV) are entries of kind `run` (sender `run`, no text, field
   `run`): the first `run.start` `started` (a resume's own `run.start` adds none), each `run.resume` `resumed`, a
   `run.end` whose status decides the state that status (`finished`, `stopped`, `failed`; one with no or an
-  unknown status `failed`; `refused` none). A question or report reads `open` only while the run runs (an end or a dead process
+  unknown status `failed`; `refused` none). A `run.resume.refused` line is a `notice` (sender `run`) marked `run: refused`,
+  its text the line's summary, the run's own words ("Resume refused: why"); the web ends "Resuming…" on the mark. A question or report reads `open` only while the run runs (an end or a dead process
   closes it, a resume reopens it until its own rows close or re-send it; main's round-2 ruling 6): nothing
   awaits a reply otherwise.
 
 **The event stream** (`stream.py`, row S2): `GET /api/runs/{run_id}/events` -> `text/event-stream`
 (`sse_starlette.EventSourceResponse`, pings every 15 s); a ledger not yet written is waited for (polled every
-`LEDGER_POLL_S` 0.2 s, up to `LEDGER_WAIT_S` 30 s, ended early by the client's disconnect), then 404
+`LEDGER_POLL_S` 0.2 s, up to `LEDGER_WAIT_S` 30 s for a run nobody holds, and as long as the run's process
+holds its lock (`run_access.is_running`: the store's start may take longer; row L1 of ui_launch_nav; that wait has
+no bound of its own: a process that holds the lock and never writes a line keeps the stream open until the client
+disconnects, each open stream polling the ledger every `LEDGER_POLL_S`); ended early by
+the client's disconnect), then 404
 `{"reason": "no run <id>"}`. Each
 event: `event` = the update's type, `id` = its `seq`, `data` = the update's data JSON. A connection builds a
 `RunView` with liveness read first (`run_access.is_running`), then reads the ledger from byte 0
@@ -176,7 +243,7 @@ the server's shutdown sends no `end`. Any exception while reading the view is lo
 {reason}` with `retry: ERROR_RETRY_MS` (600 000 ms) and no `id`, and the stream closes. `end` relies on
 ui_runtime row L's lock being held before the ledger's first line.
 
-- Contract C's stream events (`models.StreamEvent`): `run`, `unit`, `conversation`, `activity` from the
+- Contract C's stream events (`models.StreamEvent`): `run`, `launch`, `unit`, `link`, `stop`, `conversation`, `activity` from the
   fold; `end` (its data the run's final `RunUpdate`) closes the stream of a run that does not run; `error`
   (`StreamError {reason}`, the person's text) closes a stream whose view could not be read; the browser
   closes its `EventSource` on either (main's round-3 rulings, row S2b).
@@ -191,7 +258,23 @@ duplicate (409 `Duplicate`).
 - `GET /api/runs` -> `list[RunListItem]` (row SV): each `RunSummary` and `waiting`, the questions and reports
   awaiting the human (`run_access.open_questions`, `open` and not asked by `preflight`, the launch ping, answered
   on its channel only), counted only while the summary reads `running` (`run_summary` reads `run_access.is_running` first, so
-  the count agrees with the state shown; 0 otherwise: a run that does not run has no ledger read for it). `GET /api/runs/{run_id}` -> `RunSummary`, 404 for an absent run.
+  the count agrees with the state shown; 0 otherwise: a run that does not run has no ledger read for it). `launching` (row L1): the summary reads `running` and the ledger holds no `run.start` (a resume's ledger
+  holds one; read only for a run that runs). `GET /api/runs/{run_id}` -> `RunListItem` (the same item), 404 for
+  an absent run; a run whose lock is held and whose ledger does not exist yet is `{id, state: running,
+  launching: true}` (the backend holds the lock before its first ledger line).
+- `GET /api/runs/{run_id}/links/{link}/activity` -> `LinkActivity {link, entries: [LinkEntry]}` (row K2 of
+  ui_launch_nav; `link` the link id, URL-encoded, read to the route's end as a `path` parameter since a group holds
+  a `/`): the link's own coder lines in ledger order (`fold.link_activity`, rows read by `run_access.rows_from`,
+  matched by `group` and `brief_id`; the route reads with `needles` for the coder lines and the link's open and
+  reopen lines, so it parses no other line).
+  A session that starts again (`coder.session_start`, `pipeline.link.reopen`) answers no tool use of the one
+  before. `?after=<seq>` (integer, at least 0): only the entries written or completed after that sequence (an entry
+  whose result line came after it too: its result is news); the web keeps the link's `last_seq` it fetched at. A `LinkEntry` is `{seq, at, kind}`: `text` (`coder.text`: `text`) or `tool`
+  (`coder.tool_use`: `tool`, `input`, and `result` and `is_error` when recorded: the Claude runtime writes a tool's
+  result as a `coder.tool_result` line, joined to the tool use whose `id` its `tool_use_id` names while that use is
+  still without a result; a result naming none, or a ledger written before the ids, takes the oldest use of the
+  session still without an id and without a result; the Codex runtime's use holds its output, taken as the result). `seq` is the text's or the use's own line. Nothing is cut:
+  an entry is as long as the ledger line. 404 for an absent run and for a link the run never opened.
 - `GET /api/runs/{run_id}/units/{instance}/session` -> `UnitSession` (no turns for an unknown instance); 404 for
   an absent run. It is `run_access.session`'s `SessionView`, each entry a `UnitSessionEntry` (its
   `SessionEntry` plus two fields, row SV): `brief`, on a `user` entry whose text is a task the runtime sent (its
@@ -233,11 +316,11 @@ passes through unchanged as `TalkReply` with its status: 200 took effect, 409 re
 own fault. Whether the run answered is httpx's signal:
 - `ConnectError` (no socket file, or a stale one nobody listens on), or an `OSError` opening `run_access.connect`
   (no record folder) -> 404 `Refused` when the run has no ledger;
-  else 409 `{ok: false}`, saying "runs, but its UI socket does not answer" while `run_access.is_running`, else
+  else 409 `{ok: false}`, saying "is running, but its connection to this page does not answer" while `run_access.is_running`, else
   "is not running".
 - `TimeoutException` past `TALK_TIMEOUT_S` (300 s per httpx step: connect, write, read) -> 504; a connect
   timeout says nothing was sent, a later one that the run may still act.
-- Any other `TransportError`, or a reply that is not `{ok, text}` -> 502 ("it may have acted on it").
+- Any other `TransportError`, or a reply that is not `{ok, text}` -> 502 ("It may have acted on it").
 A socket file is never read as a running run. Each call uses a fresh client and is never retried.
 
 ## Dependencies
@@ -265,7 +348,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `security.PolicyHeaders`, `OriginCheck`, `SignedIn` — our ASGI walls; `security.walls(*, port)` — the middleware list,
   outermost first.
 - `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_END`, `END_STATES`, `RUN_START`,
-  `RUN_RESUME`, `REPORT_NOTICES`,
+  `RUN_RESUME`, `REPORT_NOTICES`, `CODER_ROLE`,
   `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`, `COMMANDS`, `STEER`;
   `fold._command(data)` (a command line's command, `""` as `help`).
 - `stream.LEDGER_WAIT_S`, `LEDGER_POLL_S`, `ERROR_RETRY_MS`; `_ledger(run_id, request)` (the bounded wait);
@@ -283,7 +366,15 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `_refused`, `_first_problem`; `routes._exists`, `_reason`, `_no_run`; `talk._unreachable(run_id)`.
 - `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(summary)`;
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
-- `models.RunListItem` (`RunSummary` + `waiting`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
+- `routes._launching(summary)`, `routes._item(summary)` (row L1).
+- `models.LinkUpdate` (`number`, `colead`, `call`, `brief_index`, `last_seq`), `LinkSubmission`, `LinkStatus`,
+  `LinkEntry`, `LinkActivity`; `fold.colead_of(holder, number)`, `fold.link_activity(rows, link, after)`, `LINK_OPEN`,
+  `LINK_REOPEN`, `LINK_CLOSED`, `CHAIN_STOPPED`, `FILING_EVENT`, `BRIEF_ID`, `CODER_LINES`, `LINK_ENDED`, `_segment`;
+  `fold._link_row`, `_filed_by`, `_submission`; `routes.activity`.
+- `models.StopUpdate`, `StopStep`; `fold.HITL_NOTICE`, `STOP_ACTIVE`, `RunView._stop_row`.
+- `models.LaunchUpdate`, `LaunchCheck`, `LaunchState`, `CheckResult`; `fold.PREFLIGHT_PREFIX`, `PREFLIGHT_SUMMARY`,
+  `LAUNCH_ENDED`; `fold._launch_row`, `_check`, `_count`.
+- `models.RunListItem` (`RunSummary` + `waiting`, `launching`), `UnitSession`, `UnitSessionTurn`, `UnitSessionEntry`
   (`SessionEntry` + `brief`, `title`): the runtime's models extended, never copied; `models.RunMark`,
   `Command` (the literals of `ConversationEntry.run` and `.command`).
 - `models.Templates`, `Models`, `DesignSchemas` — `RootModel` names for the design routes' answers
@@ -355,3 +446,31 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `RunListItem` with `waiting` (live runs only, the launch ping excluded); the session route -> `UnitSession`
   with each task's `brief` and each toolkit call's `title` (read from its result's receipt); the web's type
   generator keeps a field named `title`.
+- 2026-12-16 — Rows M1, L1 of ui_launch_nav: `UnitUpdate` gains `provider`, `model_id`, `runtime` (read from
+  `cost.call` but a coder's, `unit.turn.start`, `session.open`); `GET /api/runs/{id}` answers `RunListItem`, and a
+  run holding its lock before its first ledger line reads running and launching; `RunListItem.launching`
+  (list and run); the stream waits for the ledger while the lock is held.
+- 2026-12-16 — Row L2 of ui_launch_nav: the `launch` stream event (`LaunchUpdate`, `LaunchCheck`) folded from the
+  rows before `run.start`; `test_ui_server_fold`'s guard for unknown rows starts after a `run.start` (before it
+  any row is the launch's).
+- 2026-12-16 — Rows K1, K2 of ui_launch_nav: the `link` stream entity (`LinkUpdate`, its `LinkSubmission`s, status
+  read from the pipeline's lines by `group` and `brief_id`; spend from role-`coder` `cost.call`s naming the link),
+  `UnitUpdate.link` on a co-lead, and `GET /api/runs/{id}/links/{link}/activity` (`LinkActivity`); the gate, review
+  and commit lines carry the link's tags today, so no runtime row is needed to tell two parallel links apart.
+- 2026-12-16 — Row S1 of ui_launch_nav: the `stop` stream entity (`StopUpdate`, `StopStep`), folded from the /stop command, its
+  reply, `unit.end`, `pipeline.chain.stopped`, `hitl.notice` and `run.end` stopped; cleared by `run.resume` with a
+  `cleared` update; the run's own state unchanged.
+- 2026-12-17 — Review fixes of ui_launch_nav (server): a link's `number` is run-wide per holder (production's co-lead
+  numbering, the co-lead named at the open); `LinkUpdate` gains `call`, `brief_index` (from `pipeline.chain.filing`)
+  and `last_seq`; `number` and `colead` are never null; the activity route takes `?after=` and no longer pairs a
+  result with a tool use of an earlier session; a restart's gate on an approved link is no new submission; the stop
+  closes with any `run.end` but a refused one (state `ended` new, `refused` removed: production accepts every /stop);
+  the fold's copied line names are pinned to production's. Open: results carry no id on the
+  coder's lines, so pairing is by order within a session.
+- 2026-12-16 — The activity route and `_launching` read with `needles` (`run.start`; the coder and link lines), not the whole ledger.
+- 2026-12-16 — Row R3 of ui_launch_nav: `link_activity` joins a `coder.tool_result` to its call by id (`tool_use_id` = the
+  use's `id`), so a call left unanswered by an interruption no longer takes a later call's result; lines without ids keep
+  the pairing in order within a session.
+- 2026-12-16 — Row C1 of ui_launch_nav: a `run.resume.refused` line folds into a `notice` marked `run: refused` (`RunMark`
+  gains `refused`), with the run's own summary as its text; the server's own words in `talk.py` (a run not running, not
+  answering, timed out or broken off) are plain sentences, "UI socket" no longer shown. OpenAPI regenerated.

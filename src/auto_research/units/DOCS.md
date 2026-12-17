@@ -886,7 +886,7 @@ answers from its own lines. Three lines, actor = the instance:
 
 | Line | Written by | Data |
 |---|---|---|
-| `unit.turn.start` | `Unit._react`, before the turn's history opens (every turn: fresh, brief, resume, drive_authoring; not again for a continued turn) | `key, turn, action, args_sha256, task_receipt, base` |
+| `unit.turn.start` | `Unit._react`, before the turn's history opens (every turn: fresh, brief, resume, drive_authoring; not again for a continued turn) | `key, turn, action, args_sha256, task_receipt, runtime, base` (+ `toolkits`, role fields); `runtime` = `runtime_name(unit)`, the runtime its model member names and `driver_for` wires the driver from |
 | `unit.turn.diverged` | `keyed_turn`, a key re-issued with other arguments (`KeyDiverged` raised) | `key, turn, recorded, given` |
 | `unit.turn.end` | `Unit._react`, once the driver returned or raised (after the loop's end hooks; a cancel writes none: unfinished) | `key, turn, action, outcome, error_type` + `failure_data` |
 | `unit.turn.result` | `keyed_turn`, after the role adapter (the commit point of a keyed call) | `key, turn, entry, outcome, state, result` or `raised`, a filed turn's `admitted` and `briefs` (`{id: {value, sha256}}`, row BR) |
@@ -2320,3 +2320,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Module colead_shell, review fix F5 (main's ruling): the review shell's environment is no silent fallback: `colead.shell_env {env, reason}` on the ledger and one line of the review turn's instructions name where its commands run and why (`AnalystColeadAgent.shell_env`).
 - 2026-12-16 — Module colead_shell, review of ST2: `Chain._open` halts a session registered while the run is ending and starts no drive (a stop requested during its connect).
 - 2026-12-16 — Module colead_shell, stop join fix: `Chain._open` halts a late-registered session with the run's control (`AuthoringSession.halt(control)`); a submit whose gate the halt ends raises `CancelledError`, so `record_counts` writes nothing for it.
+- 2026-12-16 — Row R1 (module ui_launch_nav): `unit.turn.start` names its `runtime` (`units.runtime.runtime_name`, the name `driver_for` wires the driver from), so the agent map reads a unit's runtime from the record; additive, no `LEDGER_FORMAT` bump (every reader of the line reads named keys; `TurnRecord.start` keeps the whole dict).

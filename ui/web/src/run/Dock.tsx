@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { usePalette } from '@/store/palette'
-import type { ConversationEntry, RunSummary, TalkReply, UnitUpdate } from '@/types/api'
+import type { ConversationEntry, RunListItem, TalkReply, UnitUpdate } from '@/types/api'
 import { COMMAND_WORDS, runCommand } from './command'
 import { clock, showError, showReply } from './notify'
 
@@ -117,7 +117,7 @@ function Entry({ runId, e }: { runId: string; e: ConversationEntry }) {
     case 'notice':
       return (
         <div className="mx-auto flex max-w-[92%] items-start justify-center gap-1.5 text-center text-[11.5px] leading-snug text-muted-foreground">
-          <Segments segments={e.text} className="text-[11.5px] leading-snug" />
+          <Segments segments={e.text} className="min-w-0 text-[11.5px] leading-snug" />
           <span className="shrink-0 font-mono text-[10px] opacity-70">{clock(e.at)}</span>
         </div>
       )
@@ -128,7 +128,7 @@ function Entry({ runId, e }: { runId: string; e: ConversationEntry }) {
             <Scale className="size-3.5" />
           </span>
           <div className="min-w-0 flex-1">
-            <Who name={e.sender ?? 'unit'} at={e.at} extra={e.open ? (e.sender === LAUNCH_PING ? <OnChannel /> : <Waiting />) : e.open === false ? <span className="text-[10.5px]">answered</span> : null} />
+            <Who name={e.sender ?? 'agent'} at={e.at} extra={e.open ? (e.sender === LAUNCH_PING ? <OnChannel /> : <Waiting />) : e.open === false ? <span className="text-[10.5px]">answered</span> : null} />
             <div className={cn('rounded-2xl rounded-tl-md border bg-card px-3.5 py-2.5', e.open && 'border-status-waiting/60')}>
               <Segments segments={e.text} />
             </div>
@@ -205,7 +205,7 @@ function NeedsYou({ runId, e, children }: { runId: string; e: ConversationEntry;
 }
 
 export interface DockProps {
-  run: RunSummary
+  run: RunListItem
   entries: ConversationEntry[]
   /** The run's units by instance: a `/steer` must name one. */
   units: Record<string, UnitUpdate>
@@ -373,7 +373,7 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
         <p id="dock-hint" role="status" className="mt-1.5 px-1 text-[11.5px] leading-snug text-status-waiting-fg">{hint}</p>
       )}
       {running && run.channel === 'telegram' && (
-        <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">Telegram is live too: the first answer wins; an answer here is echoed there.</p>
+        <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">You can also answer on Telegram. The first answer counts, and answers here are copied there.</p>
       )}
     </>
   )
@@ -397,7 +397,7 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
               <div className="max-w-72 text-center">
                 <MessagesSquare aria-hidden="true" className="mx-auto size-5 text-muted-foreground" />
                 <p className="mt-3 text-sm font-medium">No messages yet</p>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">The root's questions and reports appear here, and you answer here.</p>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">Questions and reports from the run appear here.</p>
               </div>
             </div>
           )}

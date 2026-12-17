@@ -1,7 +1,7 @@
 // Contract C, one typed call per endpoint (row F). URLs are absolute, built on window.location.origin.
 import { useAuth } from '@/store/auth'
 import type {
-  AnswerBody, Channel, DesignSchemas, Launched, Models, Problem, RunListItem, RunSummary, SteerBody, StatusBody,
+  AnswerBody, Channel, DesignSchemas, Launched, LinkActivity, Models, Problem, RunListItem, SteerBody, StatusBody,
   TalkReply, Templates, Topology, UnitSession,
 } from '@/types/api'
 import type { DesignCheck, DesignLaunch } from '@/types/view'
@@ -57,9 +57,14 @@ const get = <T>(path: string) => call<T>('GET', path)
 const post = <T>(path: string, body: unknown = {}) => call<T>('POST', path, body)
 
 export async function listRuns(): Promise<RunListItem[]> { return get('/api/runs') }
-export async function getRun(runId: string): Promise<RunSummary> { return get(`/api/runs/${seg(runId)}`) }
+export async function getRun(runId: string): Promise<RunListItem> { return get(`/api/runs/${seg(runId)}`) }
 export async function getSession(runId: string, instance: string): Promise<UnitSession> {
   return get(`/api/runs/${seg(runId)}/units/${seg(instance)}/session`)
+}
+/** A coding link's coder activity in ledger order, or with `after` only the entries written or completed after that
+ *  ledger sequence. The link id holds a `/` and a `#`: it is encoded whole. */
+export async function getLinkActivity(runId: string, link: string, after?: number): Promise<LinkActivity> {
+  return get(`/api/runs/${seg(runId)}/links/${seg(link)}/activity${after === undefined ? '' : `?after=${after}`}`)
 }
 /** 201 → {run_id}; 409 → ApiError whose body is a `Duplicate`; 422 → ApiError whose body is `Problems`. */
 export async function launchRun(body: DesignLaunch): Promise<Launched> { return post('/api/runs', body) }

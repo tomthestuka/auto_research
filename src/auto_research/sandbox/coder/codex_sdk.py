@@ -42,7 +42,7 @@ from auto_research.sandbox.coder.backend import (
     settle_bring_up,
     run_version,
 )
-from auto_research.sandbox.coder.events import cap_text, emit
+from auto_research.sandbox.coder.events import cap_text, emit, link_of
 
 
 # Item types whose completion is worth one ledger line, mapped to how they are summarised.
@@ -704,7 +704,7 @@ class CodexBackend(CodingPipeline):
         return method in _TERMINAL_TURN_METHODS
 
     async def _record_tool_item(self, root: Any, kind: str) -> None:
-        data: dict[str, Any] = {"tool": kind}
+        data: dict[str, Any] = {"id": getattr(root, "id", None), "tool": kind}
         summary = f"coder → {kind}"
         if kind == "commandExecution":
             command = str(getattr(root, "command", "") or "")
@@ -744,7 +744,7 @@ class CodexBackend(CodingPipeline):
         if meter is None or usage is None:
             return None
         try:
-            return await meter.record_call("coder", self._member, usage,
+            return await meter.record_call("coder", self._member, usage, link=link_of(self._monitor),
                                            billed=getattr(self.credential, "billed", None) or "api")
         except Exception:  # noqa: BLE001 — cost accounting never breaks an authoring turn
             return None

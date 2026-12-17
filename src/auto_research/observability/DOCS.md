@@ -132,9 +132,9 @@ cost pie) and `usage.py` (cumulative spend rollup CLI).
   `context_window_for(config) -> int | None`.
 - `CostMeter(run_id="", monitor=None)` — run-scoped accumulator. `.total_usd` / `.calls` /
   `.snapshot()` read the running state; `await .record_call(role, config, usage, *,
-  failed_attempt=False, billed="api") -> CallCost` prices one call at `.prices` and records it, marked
-  `billed`; `await .record(cost)` records a priced one; `await .record_session_total(role, member, provider,
-  model, session_id, cumulative_usd, billed="api") -> float` folds a Claude Code session's cumulative figure
+  failed_attempt=False, billed="api", link=None) -> CallCost` prices one call at `.prices` and records it, marked
+  `billed`; `await .record(cost, *, link=None)` records a priced one; `link` (`{group, link}`) joins the `cost.call` data when the coder's harness names the coding link it served; `await .record_session_total(role, member, provider,
+  model, session_id, cumulative_usd, billed="api", link=None) -> float` folds a Claude Code session's cumulative figure
   in as a delta. Recording is best-effort ([J2]). `.prices` (the bound `PriceMap` or `None`);
   `.unrecorded_prices` (a resumed run whose `run.start` recorded none).
 - `install_cost_meter(run_id="", monitor=None) -> CostMeter` / `current_cost_meter() -> CostMeter |
@@ -191,3 +191,4 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
 - 2026-12-05 — Row AUTH: `CallCost.billed` (`api` | `subscription`), passed by `record_call` and
   `record_session_total` from the credential a harness process runs on.
 - 2026-12-05 — Row AUTH review (#19): `CallCost.billed`'s figure is priced as any call's (Claude Code or litellm), the list price a subscription covers.
+- 2026-12-16 — Row R2 (module ui_launch_nav): `CostMeter.record_call`/`record_session_total`/`record` take `link`, whose `group` and `link` join the `cost.call` data (a coder's calls name their coding link); additive, no format bump.

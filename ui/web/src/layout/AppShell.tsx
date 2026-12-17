@@ -24,10 +24,11 @@ import {
 } from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { useRunView } from '@/store/runView'
+import { isLaunching, useRunView } from '@/store/runView'
+import { useLaunchedQuestion } from '@/store/launched'
 import { WIDE, readSidebarChoice, useSidebarChoice } from '@/store/sidebar'
 import { useTheme, type Theme } from '@/store/theme'
-import type { RunSummary } from '@/types/api'
+import type { RunListItem } from '@/types/api'
 import { Attention, useWaiting } from './Attention'
 import { ErrorBoundary } from './ErrorBoundary'
 
@@ -85,8 +86,8 @@ export function dayOf(iso: string | null | undefined, now = new Date()): Day {
 }
 
 /** Runs in the server's order (newest first), cut where the day group changes. */
-function grouped(runs: RunSummary[]): [Day, RunSummary[]][] {
-  const groups: [Day, RunSummary[]][] = []
+function grouped(runs: RunListItem[]): [Day, RunListItem[]][] {
+  const groups: [Day, RunListItem[]][] = []
   for (const run of runs) {
     const day = dayOf(run.started)
     const last = groups.at(-1)
@@ -177,9 +178,13 @@ function RunsSidebar({ openRun, connection }: { openRun: string | undefined; con
 
 /** The open run's entry: its state and cost as the stream last told them, and why its stream ended if the server
  *  ended it with an error. */
-function OpenRunEntry({ run, connection, waiting }: { run: RunSummary; connection: Connection; waiting: number }) {
+function OpenRunEntry({ run, connection, waiting }: { run: RunListItem; connection: Connection; waiting: number }) {
   const streamed = useRunView((s) => s.runs[run.id]?.run ?? null)
-  const live = useRunSummary(run.id) ?? { ...run, ...streamed }
+  const launch = useRunView((s) => s.runs[run.id]?.launch ?? null)
+  const launchedQuestion = useLaunchedQuestion(run.id)
+  const summary = useRunSummary(run.id) ?? { ...run, ...streamed }
+  const launching = isLaunching(launch, summary)
+  const live = { ...summary, launching, question: summary.question ?? (launching ? launchedQuestion : null) }
   const streamError = useRunView((s) => s.runs[run.id]?.streamError ?? null)
   return <RunEntry run={live} connection={connection} streamError={streamError} waiting={waiting} />
 }
@@ -195,7 +200,7 @@ function NeedsYou({ count }: { count: number }) {
 }
 
 function RunEntry({ run, connection, streamError, waiting = 0 }: {
-  run: RunSummary
+  run: RunListItem
   connection?: Connection
   streamError?: string | null
   /** Questions and reports of this run waiting for the human. */
@@ -236,7 +241,7 @@ function RunEntry({ run, connection, streamError, waiting = 0 }: {
             </span>
             {/* wraps on a narrow sidebar: "needs you" and the stream's note keep whole */}
             <span className="flex flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-muted-foreground">
-              <span className="capitalize">{statusWords(run.state)}</span>
+              <span className="capitalize">{run.launching && run.state === 'running' ? 'Launching' : statusWords(run.state)}</span>
               {run.cost_usd != null && (
                 <>
                   <span aria-hidden="true">·</span>

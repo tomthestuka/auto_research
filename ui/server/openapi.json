@@ -231,7 +231,8 @@
                   "resumed",
                   "finished",
                   "stopped",
-                  "failed"
+                  "failed",
+                  "refused"
                 ],
                 "type": "string"
               },
@@ -240,7 +241,7 @@
               }
             ],
             "default": null,
-            "description": "A `run` entry: what the run's line records (its first start, a resume, the status its deciding end names).",
+            "description": "A `run` entry: what the run's line records (its first start, a resume, the status its deciding end names); a refused resume's notice: `refused`.",
             "title": "Run"
           },
           "sender": {
@@ -494,6 +495,115 @@
         "title": "LaunchBody",
         "type": "object"
       },
+      "LaunchCheck": {
+        "additionalProperties": false,
+        "description": "One launch check as the preflight checklist recorded it (`preflight.<name>`).",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the check recorded: a passing check's note, a warning, a failure's error, the reason one did not run.",
+            "title": "Note"
+          },
+          "result": {
+            "description": "`passed`; `warning` (passed, unproven: its note the warning); `failed` (its note the error); `not_run` (skipped after an earlier failure).",
+            "enum": [
+              "passed",
+              "warning",
+              "failed",
+              "not_run"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "result"
+        ],
+        "title": "LaunchCheck",
+        "type": "object"
+      },
+      "LaunchUpdate": {
+        "additionalProperties": false,
+        "description": "The run's launch before it started, folded from the ledger lines before `run.start` (row L2 of\nui_launch_nav): sent as each check lands, `started` once at `run.start`; the snapshot holds it only while\nthe run has not started.",
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/LaunchCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A refused launch's error.",
+            "title": "Error"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Checks passed (warnings included), once the checklist summed them.",
+            "title": "Passed"
+          },
+          "state": {
+            "description": "`starting` (no check yet: the store's start comes first), `checking`, `refused` (the launch's `run.end` refused or failed it), `started`.",
+            "enum": [
+              "starting",
+              "checking",
+              "refused",
+              "started"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Checks registered, with `passed`.",
+            "title": "Total"
+          }
+        },
+        "required": [
+          "state",
+          "checks"
+        ],
+        "title": "LaunchUpdate",
+        "type": "object"
+      },
       "Launched": {
         "additionalProperties": false,
         "properties": {
@@ -506,6 +616,347 @@
           "run_id"
         ],
         "title": "Launched",
+        "type": "object"
+      },
+      "LinkActivity": {
+        "additionalProperties": false,
+        "description": "A coding link's coder activity, in ledger order (`GET /api/runs/{id}/links/{link}/activity`).",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LinkEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "link": {
+            "title": "Link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link",
+          "entries"
+        ],
+        "title": "LinkActivity",
+        "type": "object"
+      },
+      "LinkEntry": {
+        "additionalProperties": false,
+        "description": "One thing a link's coder did (row K2 of ui_launch_nav): a text it wrote, or a tool it used with the result\nthe ledger holds for it. `seq` is the ledger sequence of the `coder.text` or `coder.tool_use` line.",
+        "properties": {
+          "at": {
+            "description": "When the line was written (the ledger's time, ISO 8601).",
+            "title": "At",
+            "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `tool` entry: what it was called with (JSON or the command, as recorded).",
+            "title": "Input"
+          },
+          "is_error": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `tool` entry: whether its result is an error, when recorded.",
+            "title": "Is Error"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "tool"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `tool` entry: its result's text, when recorded (`coder.tool_result`, or the call's own output).",
+            "title": "Result"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `text` entry: what the coder wrote.",
+            "title": "Text"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A `tool` entry: the tool's name as the coder's runtime reports it.",
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "kind"
+        ],
+        "title": "LinkEntry",
+        "type": "object"
+      },
+      "LinkSubmission": {
+        "additionalProperties": false,
+        "description": "One submission of a coding link: the CI pipeline's verdict (`gate.result`) and, for a submission the gate\npassed, the co-lead's (`review.result`).",
+        "properties": {
+          "failing": {
+            "description": "A rejected gate's failing checks.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Failing",
+            "type": "array"
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passed",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None while the gate runs.",
+            "title": "Gate"
+          },
+          "issues": {
+            "description": "A rejected review's issues.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "n": {
+            "description": "Its place among the link's submissions, from 1.",
+            "title": "N",
+            "type": "integer"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "enum": [
+                  "approved",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None until the co-lead judged it (never, for a gate rejection).",
+            "title": "Review"
+          }
+        },
+        "required": [
+          "n",
+          "gate",
+          "failing",
+          "review",
+          "issues"
+        ],
+        "title": "LinkSubmission",
+        "type": "object"
+      },
+      "LinkUpdate": {
+        "additionalProperties": false,
+        "description": "One coding link of a holder's coding pipeline (row K1 of ui_launch_nav): its coder, its CI, its co-lead\nand its submissions, folded from the lines the pipeline records with the link's `group` and `brief_id`.",
+        "properties": {
+          "brief_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The brief's index in that call's `links`: its id's number less the number the call's first brief took (`first` of `pipeline.chain.filing`).",
+            "title": "Brief Index"
+          },
+          "call": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The holder's `author_chain` call that filed the link's brief (its call id: the `call` of `pipeline.chain.filing`); None when no filing names the link's group.",
+            "title": "Call"
+          },
+          "coder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model member of its coder (`pipeline.link.open`).",
+            "title": "Coder"
+          },
+          "colead": {
+            "description": "The instance of its co-lead unit (`UnitUpdate.instance`; the unit itself opens with the link).",
+            "title": "Colead",
+            "type": "string"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The commit's sha (the `commit` line), else None.",
+            "title": "Commit"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The spend of its coder's calls (`cost.call` with role `coder` naming the link's `group` and `link`); None when no booked call names the link.",
+            "title": "Cost Usd"
+          },
+          "holder": {
+            "description": "The unit whose pipeline opened it (the `pipeline.link.open` line's actor).",
+            "title": "Holder",
+            "type": "string"
+          },
+          "id": {
+            "description": "`<group>#<brief_id>`.",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The ledger sequence of the link's latest coder line (`coder.text`, `coder.tool_use`, `coder.tool_result`); None before any. A change tells the web there is activity to fetch (`?after=`).",
+            "title": "Last Seq"
+          },
+          "number": {
+            "description": "The link's number among its holder's links in the run: the count of the holder's `pipeline.link.open` lines up to its own, across the holder's turns (unique per holder, the number its co-lead's instance carries). Not the `link` its coder lines are tagged with, which restarts in each turn.",
+            "title": "Number",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "coding",
+              "checking",
+              "reviewing",
+              "committed",
+              "closed",
+              "stopped",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/LinkSubmission"
+            },
+            "title": "Submissions",
+            "type": "array"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tool its brief names (`coder.session_start`).",
+            "title": "Tool"
+          },
+          "toolkit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The toolkit it authors into.",
+            "title": "Toolkit"
+          }
+        },
+        "required": [
+          "id",
+          "holder",
+          "number",
+          "tool",
+          "toolkit",
+          "coder",
+          "colead",
+          "status",
+          "submissions",
+          "commit",
+          "cost_usd"
+        ],
+        "title": "LinkUpdate",
         "type": "object"
       },
       "Models": {
@@ -745,6 +1196,12 @@
             "title": "Id",
             "type": "string"
           },
+          "launching": {
+            "default": false,
+            "description": "The run's process holds its lock and its ledger holds no `run.start` yet: its launch is still checking (a run with no ledger yet reads running and launching).",
+            "title": "Launching",
+            "type": "boolean"
+          },
           "question": {
             "anyOf": [
               {
@@ -803,112 +1260,6 @@
           "state"
         ],
         "title": "RunListItem",
-        "type": "object"
-      },
-      "RunSummary": {
-        "additionalProperties": false,
-        "description": "One run: its question, where it stands, who attends it, what it spent and the report versions it published.",
-        "properties": {
-          "attended": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Attended"
-          },
-          "channel": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Channel"
-          },
-          "cost_usd": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cost Usd"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "question": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Question"
-          },
-          "reports": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Reports",
-            "type": "array"
-          },
-          "resumable": {
-            "default": false,
-            "title": "Resumable",
-            "type": "boolean"
-          },
-          "started": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started"
-          },
-          "state": {
-            "enum": [
-              "running",
-              "finished",
-              "stopped",
-              "failed",
-              "died",
-              "absent"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "state"
-        ],
-        "title": "RunSummary",
         "type": "object"
       },
       "RunUpdate": {
@@ -1030,6 +1381,106 @@
         "title": "SteerBody",
         "type": "object"
       },
+      "StopStep": {
+        "additionalProperties": false,
+        "description": "One step of a stop (row S1 of ui_launch_nav), at the ledger time of the row that recorded it.",
+        "properties": {
+          "at": {
+            "description": "The row's `created_at`.",
+            "title": "At",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`requested`: the person's /stop (`hitl.command`); `accepted`: the run took it (`hitl.command.reply`); `unit_ended`: a unit's end (`unit.end`, in ledger order, leaf to root); `link_closed`: a holder's coding pipeline closed (`pipeline.chain.stopped`); `notice`: the run's notice to the human, the landing checklist (`hitl.notice`); `ended`: the run ended (`run.end`; its `text` the end's error): stopped, or, when a failure or a finish met the stop, as that status says.",
+            "enum": [
+              "requested",
+              "accepted",
+              "unit_ended",
+              "link_closed",
+              "notice",
+              "ended"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the /stop came from (`ui`, `telegram`, `cli`) on a `requested` step.",
+            "title": "Source"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the step says: the unit's end reason, the run's reply or notice, a closed pipeline's summary.",
+            "title": "Text"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The unit instance a `unit_ended` step ended, the holder of a `link_closed` step.",
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "kind",
+          "at",
+          "text",
+          "unit",
+          "source"
+        ],
+        "title": "StopStep",
+        "type": "object"
+      },
+      "StopUpdate": {
+        "additionalProperties": false,
+        "description": "A run's stop, step by step (row S1 of ui_launch_nav, user report 7): one entity per run, folded from the\n/stop command to the run's end. It never changes the run's own state (`RunUpdate.state` reads `running` until\nthe run's `run.end`). A `run.resume` ends it: the snapshot holds no stop, and the stream sends one last update\nwith state `cleared` and no steps, so a browser drops what it held.",
+        "properties": {
+          "state": {
+            "description": "`requested`: sent, the run has not answered; `stopping`: the run accepted it and is closing (production accepts every /stop: one sent to a run already stopping or ending on a failure is answered so too); `stopped`: the run ended stopped; `ended`: the run ended another way (a failure or a finish the stop met; the last step's `text` is the end's error); `cleared`: a resume ended the stop (the stream only).",
+            "enum": [
+              "requested",
+              "stopping",
+              "stopped",
+              "ended",
+              "cleared"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StopStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "steps"
+        ],
+        "title": "StopUpdate",
+        "type": "object"
+      },
       "StreamError": {
         "additionalProperties": false,
         "description": "The stream's last event when the run's view cannot be read (main's ruling 5): why, shown to the\nperson; sent with a long ``retry``, then the stream closes.",
@@ -1055,7 +1506,16 @@
                 "$ref": "#/components/schemas/RunUpdate"
               },
               {
+                "$ref": "#/components/schemas/LaunchUpdate"
+              },
+              {
                 "$ref": "#/components/schemas/UnitUpdate"
+              },
+              {
+                "$ref": "#/components/schemas/LinkUpdate"
+              },
+              {
+                "$ref": "#/components/schemas/StopUpdate"
               },
               {
                 "$ref": "#/components/schemas/ConversationEntry"
@@ -1076,7 +1536,10 @@
           "type": {
             "enum": [
               "run",
+              "launch",
               "unit",
+              "link",
+              "stop",
               "conversation",
               "activity",
               "end",
@@ -1549,6 +2012,19 @@
             "title": "Kind",
             "type": "string"
           },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A co-lead: the id of the coding link it reviews (`LinkUpdate.id`); None for any other unit. Its `parent` is its holder, as production records it.",
+            "title": "Link"
+          },
           "model": {
             "anyOf": [
               {
@@ -1562,6 +2038,19 @@
             "description": "Its model member, as its spawn or seat recorded it.",
             "title": "Model"
           },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The model id its latest turn start named (`unit.turn.start`), else its latest booked call's; None before either.",
+            "title": "Model Id"
+          },
           "parent": {
             "anyOf": [
               {
@@ -1573,6 +2062,32 @@
             ],
             "description": "The instance it reports to; None for a top node.",
             "title": "Parent"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The provider of its latest booked call (`cost.call` by instance, its coder's calls excluded); None before any.",
+            "title": "Provider"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The agent runtime its latest `session.open` or turn start recorded; None: not recorded (never inferred).",
+            "title": "Runtime"
           },
           "since": {
             "anyOf": [
@@ -1868,7 +2383,7 @@
     },
     "/api/runs": {
       "get": {
-        "description": "Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`).",
+        "description": "Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`) and\nwhether its launch is still running (:func:`_launching`).",
         "operationId": "list_runs_api_runs_get",
         "responses": {
           "200": {
@@ -1948,6 +2463,7 @@
     },
     "/api/runs/{run_id}": {
       "get": {
+        "description": "One run as the list shows it. A run whose process holds its lock before its first ledger line (the\nstore starts first) reads running and launching, not absent.",
         "operationId": "run_summary_api_runs__run_id__get",
         "parameters": [
           {
@@ -1965,7 +2481,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunSummary"
+                  "$ref": "#/components/schemas/RunListItem"
                 }
               }
             },
@@ -2136,6 +2652,84 @@
           }
         },
         "summary": "Events"
+      }
+    },
+    "/api/runs/{run_id}/links/{link}/activity": {
+      "get": {
+        "description": "What a coding link's coder did, in ledger order: its texts and its tool uses with their results\n(``fold.link_activity``). ``link`` is the link's id, ``<group>#<brief_id>`` (a group holds a ``/``: the\nid is URL-encoded, and read to the route's end).",
+        "operationId": "activity_api_runs__run_id__links__link__activity_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link",
+            "required": true,
+            "schema": {
+              "title": "Link",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the entries written or completed after this ledger sequence (a tool use whose result came after it is one).",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the entries written or completed after this ledger sequence (a tool use whose result came after it is one).",
+              "title": "After"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkActivity"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run, or no such coding link in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activity"
       }
     },
     "/api/runs/{run_id}/reports/{version}/{path}": {

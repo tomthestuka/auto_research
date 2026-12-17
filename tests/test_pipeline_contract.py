@@ -34,7 +34,7 @@ from auto_research.sandbox.coder.backend import (
 from auto_research.toolkit_contract import pipeline_toolkit
 from tests.seats import seat, seated
 from tests.doubles import CoderProgram as _Program
-from tests.doubles import TEXT
+from tests.doubles import TEXT, TOOL_IDS
 from tests.doubles import ProgramClaudeClient as _ClaudeClient
 from tests.doubles import ProgramCodexClient as _CodexClient
 
@@ -107,6 +107,17 @@ class _Monitor:
         self.events.append(event)
 
 
+class _RowsMonitor(_Monitor):
+    """A monitor that keeps each row's event and data."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[tuple[str, dict]] = []
+
+    async def record(self, team: str, event: str, **kw: Any) -> None:
+        self.rows.append((event, kw.get("data") or {}))
+
+
 async def _ask(text: str) -> str:
     return "noted"
 
@@ -177,6 +188,61 @@ def test_a_pipeline_takes_a_turn_records_it_and_books_its_spend(runtime, monkeyp
     assert program.sent == ["write the tool", "now its tests"] and program.starts == 1
     assert "coder.text" in monitor.events and "coder.turn_end" in monitor.events
     assert booked >= 2, "the turns' spend never reached the run's cost meter"
+
+
+@pytest.mark.parametrize("runtime", REGISTERED)
+def test_a_pipelines_booked_calls_name_the_link_its_monitor_is_tagged_with(runtime, monkeypatch, tmp_path):
+    """Row R2 (module ui_launch_nav): each harness books its spend with the coding link its (tagged)
+    monitor names, whichever harness it is: the ``cost.call`` lines carry ``group`` and ``link``."""
+    from auto_research.observability.costs import install_cost_meter
+    from auto_research.sandbox.merge_flow import LinkTagged
+
+    class _Rows(_Monitor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.rows: list[tuple[str, dict]] = []
+
+        async def record(self, team: str, event: str, **kw: Any) -> None:
+            self.rows.append((event, kw.get("data") or {}))
+
+    ledger = _Rows()
+    tagged = LinkTagged(ledger, {"group": "lead/c1_0", "link": 3})
+    pipeline, program = _build(runtime, monkeypatch, tmp_path, tagged)
+
+    async def scenario() -> None:
+        install_cost_meter(run_id="contract", monitor=ledger)
+        program.release.set()
+        await pipeline.start("write the tool")
+        await pipeline.stop()
+
+    asyncio.run(scenario())
+    booked = [data for event, data in ledger.rows if event == "cost.call" and data.get("role") == "coder"]
+    assert booked, "the turn's spend reached no cost.call line"
+    assert {(d.get("group"), d.get("link")) for d in booked} == {("lead/c1_0", 3)}
+
+
+@pytest.mark.parametrize("runtime", REGISTERED)
+def test_a_pipelines_tool_lines_name_the_call_each_belongs_to(runtime, monkeypatch, tmp_path):
+    """Row R3 (module ui_launch_nav): a turn makes two tool calls and the first is never answered; each
+    ``coder.tool_use`` line names its call by ``id`` and the result line (Claude writes one of its own,
+    Codex's call line holds its output) is the second call's, never the first's."""
+    ledger = _RowsMonitor()
+    pipeline, program = _build(runtime, monkeypatch, tmp_path, ledger)
+    program.tool_calls = True
+
+    async def scenario() -> None:
+        program.release.set()
+        await pipeline.start("write the tool")
+        await pipeline.stop()
+
+    asyncio.run(scenario())
+    uses = [data for event, data in ledger.rows if event == "coder.tool_use"]
+    results = [data for event, data in ledger.rows if event == "coder.tool_result"]
+    assert [d.get("id") for d in uses] == list(TOOL_IDS), "the call lines do not name their calls"
+    if runtime == "claude-agent-sdk":
+        assert [d.get("tool_use_id") for d in results] == [TOOL_IDS[1]], "the result names another call"
+    else:
+        assert not results and uses[1]["text"] and not uses[0].get("text")
 
 
 @pytest.mark.parametrize("runtime", REGISTERED)

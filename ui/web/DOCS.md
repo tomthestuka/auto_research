@@ -42,7 +42,7 @@ ui/web/
                         SignInPage, ErrorBoundary
     map/                AgentMap (React Flow), StatusNode, layoutGraph (dagre), the map's types
     common/             Segments (markdown with boxes), ValueBox, StatusDot + StatusPill, Cost, ConfirmPopover,
-                        FloatingPanel (a React Flow Panel over the map), CommandPalette (⌘K)
+                        FloatingPanel (a panel's frame), PanelSplit (map | panel | dock), CommandPalette (⌘K)
     components/ui/      shadcn/ui components, copied by its CLI (button, card, badge, input, textarea, label,
                         select, popover, alert-dialog, dropdown-menu, collapsible, scroll-area, separator,
                         tooltip, tabs, switch, checkbox, dialog, command (cmdk; `CommandDialog` gains `contentProps`
@@ -102,9 +102,9 @@ channels, topologies) lives in react-query's cache. The open run's live view com
 - **Widths** (row E3 of ui_e2e; the sidebar module ui_attention row C): the sidebar is shadcn's 16rem (256px)
   open and a 3rem icon rail collapsed; with no choice made it is open from Tailwind's `xl` (1280px) and collapsed
   below. From `xl` the run's dock and the new-run side panel are the mockup's 440 and 400px; below it 360 and
-  340px, so a 1024px window keeps a usable map. The run's floating inspector (`FloatingPanel`) is 400px from `xl`,
-  380px below (at most the map's width less its margins), its foot 5.5rem above the map's bottom, clear of the
-  zoom controls. Below `xl` a problem's pointer stacks above its message. The run map's overseer chip sits at its
+  340px, so a 1024px window keeps a usable map. The agent's panel (`FloatingPanel` in `PanelSplit`, row P1) is a
+  pane between the map and the dock from `xl` (42% of map and panel, 28–62% by its handle) and 360px in the dock's place
+  below. Below `xl` a problem's pointer stacks above its message. The run map's overseer chip sits at its
   top left, the banner centred in the room beside it; the status legend at its bottom left, clear of the zoom
   controls.
 - **The sidebar** (the mockup's, on shadcn's `Sidebar collapsible="icon"`, row C): a header with the app's name
@@ -119,8 +119,7 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   run", then the runs in the server's order (newest first) cut into
 - **Widths** (row E3 of ui_e2e): from Tailwind's `xl` (1280px) the sidebar, the run's dock and the new-run
   dock are the mockup's 264, 440 and 400px; below it 232, 360 and 340px, so a 1024px window keeps a usable
-  map. The floating inspector (`FloatingPanel`: the run's session, the new-run page's seat) is 400px from `xl`, 380px below (at most the map's width
-  less its margins), its foot 5.5rem above the map's bottom, clear of the zoom controls. A problem's pointer sits above its message (the new-run dock is narrow); while a seat is open the design map's overseer card is hidden (the inspector sits there) and its legend keeps clear of the inspector, hidden below `xl`. The run map's overseer card and status legend share
+  map. The panel (`FloatingPanel`: the run's session, the new-run page's seat) is a pane of `PanelSplit` (row P1): beside the map from `xl`, in the dock's place below. A problem's pointer sits above its message (the new-run dock is narrow); the design map's overseer card and legend stay on its top (the panel is no longer over them). The run map's overseer card and status legend share
   one column at its bottom left (a legend that wraps pushes the card up), clear of the zoom controls.
 - **The sidebar** (the mockup's): "New run", then the runs in the server's order (newest first) cut into
   Today / Yesterday / Earlier (local days of `started`), each with its state dot, state word and cost; the open
@@ -144,17 +143,17 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   any other is plain text (`isBox`).
 - **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
   (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
-  not draggable, the view fits the graph and refits when nodes come or go, the pane resizes or a floating panel
-  opens or closes; a dot grid and floating zoom controls as the mockup; the fit keeps a margin around the graph
+  not draggable, the view fits the graph and refits when nodes come or go, the pane resizes (a window resize, a panel
+  opening beside the map, its handle dragged) or a panel opens or closes; a dot grid and floating zoom controls as the mockup; the fit keeps a margin around the graph
   (`FIT_MARGIN`: the mockup's 40px top to bottom and 32px left to right, widened on the sides the overlays hold).
-  **Room for a floating panel** (main's finding on the look shots, 2026-12-08, replacing row C's `fitPadding`):
-  `AgentMap`'s `rightInset` (px; both maps pass `usePanelInset(open)`: `PANEL_INSET`, 424, from `xl`, else 0) and
-  `panelView` set the view: the whole graph in the room left of the panel, at most zoom 1, when it reads there
-  (`READABLE_ZOOM` 0.8); else at 0.8 with the selected node in that room and no empty band beside the graph, the
-  rest a pan away. While a panel is open the sidebar folds to its rail (`useSidebarChoice.folded`, never kept; the
-  person may open it again), so at 1440px a two-column run tree fits whole beside the inspector. Below `xl` the
-  panel covers the dock (fixed to the window's right edge) and the map keeps its width. The view is set again when
-  the panel opens or closes, the pane resizes, nodes come or go, or (a panel open) the selection moves, so a zoom
+  **Room beside a panel** (main's finding on the look shots, 2026-12-08, replacing row C's `fitPadding`; since row P1 the
+  panel is a pane, so the map's own pane is the narrower one): `AgentMap`'s `beside` (both maps pass whether a panel is
+  open **and the window is `xl` wide**: below `xl` the panel stands in the dock's place and the map's pane does not narrow;
+  the section shows it as `data-beside`) and `panelView` set the view: the whole graph in the pane, at most zoom 1, when it reads there (`READABLE_ZOOM`
+  0.8); else at 0.8 with the selected node in the pane and no empty band beside the graph, the rest a pan away. While a
+  panel is open the sidebar folds to its rail (`useSidebarChoice.folded`, never kept; the person may open it again), so
+  at 1440px a two-column run tree fits whole beside the panel. Below `xl` the panel stands in the dock's place and the
+  map keeps its width. The view is set again when the panel opens or closes, the pane resizes, nodes come or go, or (a panel open) the selection moves, so a zoom
   the person set is replaced then. A node is a `StatusNode`. **A run's unit** (a node with a status; module ui_attention row
   C) is a compact card, `RUN_NODE_SIZE` 196×60: its definition's icon, label and cost; the status stripe, the
   status's dot and word (or "stopped by X") with its time in state "· 4m" (`durationSince(since)`, moving with
@@ -246,8 +245,8 @@ is not used; revert any package it adds).
 out; `credentials: 'same-origin'`.
 - `RUNS_REFETCH_MS = 10_000`; `class ApiError {status, body}` (body parsed JSON, else the text);
   `apiUrl(path)`.
-- `listRuns()` (`RunListItem[]`: a `RunSummary` and `waiting`, the questions and reports awaiting the human in a
-  live run, row SV), `getRun(runId)` (`RunSummary`), `getSession(runId, instance)` (`UnitSession`: turns of
+- `listRuns()` (`RunListItem[]`: a run's summary, `waiting` and `launching`, the questions and reports awaiting the human in a
+  live run, row SV), `getRun(runId)` (`RunListItem`; `RunSummary` is gone from the server's contract), `getSession(runId, instance)` (`UnitSession`: turns of
   `UnitSessionTurn`, entries of `UnitSessionEntry`, each with `brief`, a task's brief as segments, and `title`,
   a toolkit tool's own name; row SV), `launchRun(DesignLaunch)` (201 `Launched`;
   409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)` (202 `Launched`; a refusal 404
@@ -275,10 +274,25 @@ An event whose data is not JSON is logged to the console and skipped.
 **`api/queries.ts`** — `queryKeys` (`runs`, `run(id)`, `session(id, instance)`, `design(what)`,
 `runTopology(id)`; all run keys sit under `['runs']`, so invalidate `queryKeys.runs` with `exact: true` to refetch
 only the list); `useRuns()` (`RunListItem[]`; refetch every `RUNS_REFETCH_MS` and on focus), `useRun(runId?)`,
-`useRunSummary(runId?) → RunSummary | null` (fetched, then listed, then the stream's update), `useSeatSchema()`,
+`useRunSummary(runId?) → RunListItem | null` (fetched, then listed, then the stream's update), `useSeatSchema()`,
 `useModels()`, `useSession(runId, instance |
 null)` (idle for null), `useDesignSchemas()`, `useTemplates()`, `useChannels()`, `useDefaultTopology()` (never
 stale).
+
+`useLinkActivity(runId, link | null)` (K3; `GET /api/runs/{id}/links/{link}/activity`, the id encoded whole; key
+`queryKeys.linkActivity`; fetched whole once, then each `link` update that moves the link's `last_seq` fetches only
+`?after=<the last_seq the data stands at>` and merges the entries by seq (a tool use gains its result in place); one
+fetch at a time, none while the whole fetch is in flight, none for an update that leaves `last_seq` alone).
+
+**`run/LinkPanel.tsx`** — `LinkPanel({runId, link, running, onOpenUnit})`, the content of the panel slot for `?link=<id>`
+(`RunPage` wraps it in a `FloatingPanel`, region `linkPanelLabel(link)` = "Link <n> <tool>"; an id the run does not
+hold reads "No coding link X in this run yet."). Header: label, status pill, spend, coder and toolkit. Tabs: **Brief**
+(`briefOf(holderSession, link)`: the item at `link.brief_index` of the `links` of the holder's `author_chain` call whose
+call id is `link.call` (as the server saw it filed); its science context, expected behaviour and observed issue; when no
+filing names the link or the session holds no such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
+entry collapsed under the tool's name with input and result inside), **CI** (each submission's gate and failing checks),
+**Review** (each submission's verdict and issues, "Open <co-lead>" opening its own session), **Commit** (the sha, else
+why none). It has no steer box.
 
 **`api/stream.ts`** — `useRunStream(runId | undefined) → Connection`: resets the run's view, connects, applies
 every event to the store, invalidates `queryKeys.session(runId, instance)` (exactly) on `activity`; closes on
@@ -287,8 +301,10 @@ unmount or a run change. Called by `AppShell` only. `reopenRunStream(runId)`: op
 
 **`store/runView.ts`** — `useRunView` {`runs: Record<runId, RunViewState>`, `apply(runId, event)`,
 `setConnection(runId, c)`, `reset(runId)`}; `RunViewState` {`run` (the stream's `RunUpdate`; read the whole
-summary through `useRunSummary`), `units` (by instance), `conversation` (in seq order), `lastSeq`, `connection`, `streamError`}; `epochs`, `reopen(runId)`;
-`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `error` keeps its reason, `unit` upserts by instance,
+summary through `useRunSummary`), `units` (by instance), `launch` (the stream's latest `LaunchUpdate`, null before one), `links` (`LinkUpdate` by id), `stop` (the latest `StopUpdate`; null
+before one and after `cleared`), `conversation` (in seq order), `lastSeq`, `connection`, `streamError`}; `epochs`, `reopen(runId)`;
+`neverStarted(launch, summary)` (the latest `launch` is not `started`; before any, the summary's `launching`: the Launch region shows), `isLaunching(launch, summary)` (never started, not refused and `state` `running`: the pill, the title and the sidebar read Launching), `runSeq` (the seq of the last `run`/`end` event); **`store/launched.ts`** — `useLaunched {questions, put(runId, question), drop(runId)}` (the question this browser launched, put by the new-run page on 201 and kept in the tab's `sessionStorage` under `auto_research.launched.<runId>`, so a reload keeps it; dropped once the run's summary carries `question`), `useLaunchedQuestion(runId)`, `resetLaunchedStore()` (tests; clears the storage too);
+`emptyRunView()`, `resetRunViewStore()` (tests). `apply`: `run` and `end` merge, `error` keeps its reason, `unit` upserts by instance, `launch` and `stop` replace (`stop` with state `cleared` drops it), `link` upserts by id,
 `conversation` upserts by entry `seq` in seq order, `activity` only moves `lastSeq` (the highest seq applied). **`store/auth.ts`** — `useAuth {signedOut, setSignedOut}`. **`store/theme.ts`** —
 `useTheme {theme: light | dark, setTheme}`, `applyTheme()`, `THEME_KEY` (the key `public/theme-init.js` reads).
 
@@ -301,9 +317,10 @@ setOpen(open)}` (null: nothing chosen; `setOpen` keeps the choice), `readSidebar
 `SidebarMenuItem`, `SidebarMenuButton` (`tooltip` shown on the rail only), `useSidebar`;
 `SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
 
-**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id), label, direction?: TB | LR, live?, children?,
-rightInset?})` (`live` false: a working node does not pulse, as for a run no longer running; `rightInset` the px
-a floating panel covers on the right, default 0); `panelView({pane, inset, margin, graph, focus?})` (the view beside a panel, above),
+**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id | null), label, direction?: TB | LR, live?, children?,
+beside?})` (`live` false: a working node does not pulse, as for a run no longer running; `beside` a panel stands in the
+pane next to the map, default false; `onSelect(null)`: the selected node clicked again, or the empty pane clicked while
+one is selected: the page closes its panel, row N2); `panelView({pane, beside, margin, graph, focus?})` (the view beside a panel, above),
 `READABLE_ZOOM`, `Box`; `MapNode {id, label, sublabel?, status?, costUsd?, stoppedBy?, ghost?, problems?,
 definition?, root?, detail?, attention?, since?}` (`definition`, `root`, `detail` look only: the icon, the root
 marker or the run root's tooltip line, a design's third line; `since` a run unit's time in state); `MapEdge {from,
@@ -358,8 +375,8 @@ so nothing of a draft outlives the page.
   overlays. A node's problem count is the problems whose pointer is `/topology/seats/<i>[/…]`.
 - Two levels, two places (module ui_attention row D): the dock on the right is the run level, always (`Dock`):
   region "Request" (heading "Request", then `RequestPanel`), then region "Problems"; it is never tabbed with a
-  seat. A seat, the unit level, opens in `common/FloatingPanel` over the map's right part, inside `AgentMap`'s
-  `children` (`SeatInspector`): region "Seat <name>" (within region "Team map"), its header the definition's icon,
+  seat. A seat, the unit level, opens in `common/FloatingPanel` in `PanelSplit`'s panel pane
+  (`SeatInspector`; the page's `PanelSplit id="new-run"`: map | seat panel | request dock): region "Seat <name>" (beside region "Team map"), its header the definition's icon,
   the name, "· the root" or "· under <parent>" and the seat's problem count; "Close seat" and Escape close it
   (Escape in a text field holding words leaves the field first; a menu or select open inside takes it first).
 - Problems (in the dock, under the request): "Checking…" (`role="status"`) while a check runs; region "Problems":
@@ -408,7 +425,7 @@ so nothing of a draft outlives the page.
   Save).
 - Check posts `{request, topology, channel}`; an answer to an older draft (the revision moved) is not shown. Launch:
   an empty question toasts "Write a question first." and sends nothing; else it checks; an edit during that check
-  aborts ("The team or request changed while it was checked; press Launch again."); problems stop it; else it posts
+  aborts ("The team changed during the check. Select Launch again."); problems stop it; else it posts
   exactly the checked body: 201 navigates to `/runs/<id>` (the runs list refetched); 409 `Duplicate` opens
   `DuplicateDialog` (alertdialog: a line "Started <relative time>" from that run's listed `started` (none when absent;
   `common/relativeTime.ts` `relativeAgo(iso, now)`, `Intl.RelativeTimeFormat`, the app's one relative-time format), "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
@@ -442,8 +459,27 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   latest first, each `report.html` / `report.pdf` / `report.tex` a menuitem link (`reportFileUrl`,
   `target="_blank"`, `rel="noopener noreferrer"`); "Resume" only when the summary's `resumable` is true; "Stop"
   while `running` (the page's one "Stop"). Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume →
-  `resumeRun` (202), `reopenRunStream`, the run and runs-list queries refetched; stop → `stop`; each reply or
-  refusal a toast (`showReply` / `showError`). "Commands" (its ⌘K hint, `aria-keyshortcuts`; the word visible
+  `resumeRun` (202), `reopenRunStream`, the run and runs-list queries refetched; stop → `stop`; a resume's refusal a
+  toast (`showError`). **Stop in progress** (S2): the button reads "Stopping…" and is disabled while the run runs and the POST is in
+  flight or the stream's `stop` is `requested` or `stopping` (a run that ended is not stopping); a `role=status` named "Stop" reads "Stop sent.
+  Waiting for the run to confirm.", then the route's own words (`TalkReply.text`, or the error's), and, after a
+  failure (`ok: false`, 504 or any other), a "Retry stop" button; it is hidden while the stream's `stop` is `requested` or `stopping`
+  (the card has the steps), and dropped when the stream's `stop` goes from a state to none (a resume, here or
+  elsewhere) or the thread shows a `resumed` divider after the stop was sent. **Resume in progress**: "Resuming…" (disabled) from the confirmation until the thread holds a
+  `run` divider with `run: resumed` whose seq is above the stream's last seq at the click (a divider from an earlier
+  resume does not end it); a resume `resumeRun` refuses (a non-2xx) ends it with a toast, and so does a resume refused **after its 202**
+  (`run.resume.refused`, or the process dying before `run.resume`): the wait ends when the stream reports the run not
+  running with a `run`/`end` event after the seq at the click (`runSeq`), or the thread holds a notice marked `run: refused`
+  (the server's fold of `run.resume.refused`; matched on the mark, never the words) after it; a toast then shows
+  the run's words (the notice's), else "The run did not resume." (a process dying before `run.resume` leaves no
+  notice, so the state ends it). **Launching** (L3): while
+  `isLaunching`, the title is the question this browser launched (`useLaunchedQuestion`), else "Launching run <id>", the pill reads
+  "Launching"; while the run has `neverStarted`, the map is replaced by `Launching`. A run that is no longer
+  running and never started keeps `Launching` with "The run's process ended before it started." (`role=alert`; a
+  refused launch shows its own error instead) and its title is the question or the run id. A run the first fetch
+  did not know yet (a 404 ahead of its ledger) reads "Loading the run…" while its stream is open, and the stream's
+  launch stands in for the missing summary (`useRunSummary`). The sidebar's open-run entry (and a listed run with
+  `launching`) reads "Launching" instead of the state. "Commands" (its ⌘K hint, `aria-keyshortcuts`; the word visible
   from `xl`) opens the palette.
 - The palette (`CommandPalette`, row P) with the page's groups: "Run" ("Ask status" while running: `status({question:
   ''})`, the reply a toast; "Stop run" while running and "Resume run" when `resumable`, each the top bar's own
@@ -455,7 +491,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   a text that is no command ("/", "/tmp/x") reads "<text> is not a command." with the commands, never silently.
   Search keywords: Ask status `/status`, Stop run `/stop`, Steer `/steer`, a report `report.html`, an agent its
   definition.
-- `RunMap({run, units, selected, onSelect, asker, children})`: `AgentMap direction="LR"` ("Team map") over
+- `RunMap({run, units, selected, onSelect(id | null), asker, beside})`: `AgentMap direction="LR"` ("Team map") over
   `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
   sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
   under its holder, its `parent`), sublabel `definition · model` (the card's tooltip), status, `since`, cost,
@@ -463,8 +499,36 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   `StatusDot`, name, cost, one button opening its session, `aria-pressed` when open; what it does on hover); the
   status legend (list "Status legend") with only the states the tree holds, each "<State> <count>"; a banner for a
   run not running (`role="status"`, the summary's `error` appended; two lines shown, the whole text on hover),
-  centred in the room beside the chip. `children` are drawn inside React Flow; while they hold a panel the fit
-  leaves `usePanelInset`'s room free (`AgentMap`'s `rightInset`) and the chip and banner row ends clear of it.
+  centred in the room beside the chip. `beside` (a panel stands in the next pane) goes to `AgentMap`'s fit.
+- `Launching({runId, running})` (run/Launching.tsx; row L3), region "Launch", in place of the map while the run has not started: the
+  `launch` event's checks as list items named by the check (result and note), "<passed> of <total> checks passed"
+  once summed, a refused launch's error as `role=alert`; at `started` the stream hook refetches the run and the runs
+  list and the map shows. `Stopping({runId, running})` (run/Stopping.tsx; row S2), region "Stopping", over the map from the
+  stream's `stop`, at most `min(24rem, 60%)` high with its list scrolling inside: each step as a list item (its time,
+  its words, "+<elapsed>" from the request), "Stopping · <elapsed>" while the run closes, "Stopped at <time>" once it
+  ended (collapsed: the steps behind the "Show steps" disclosure), "The run ended at <time>" when the run ended
+  while the stop still closed (no live timer), and likewise when the server's stop state is `ended` (the run ended
+  another way: a failure or a finish the stop met; the `ended` step's text is the end's error); nothing before a
+  stop or after `cleared`.
+- Selection is the URL's `?unit=<instance>` (a node, the overseer chip) or `?link=<id>` (a coding link's node): the
+  panel in a `FloatingPanel`, keyed on the selection (focus returns to the node that opened the current panel; the
+  frame remounts across a resize over 1280px, a residual) in
+  `PanelSplit id="run"` (map | panel | dock; region "Session <instance>", header its `StatusDot` and name; one at a
+  time; an instance the run does not hold yet reads "No unit named X in this run yet."). The panel area renders what
+  the selection chooses (`RunView`'s `panel`: a link's panel takes its own branch there). Closing (the control, Escape,
+  the selected node or the overseer chip again, the empty map, Back) clears the selection. **History** (module ui_launch_nav row N3): opening
+  from no selection pushes one entry marked `state.panel`, choosing another unit replaces it, closing goes back one
+  entry (`navigate(-1)`) when the entry was pushed, else replaces the URL without `unit` (a panel opened by a link
+  closes in place); the palette's Agents item and a typed `/steer` follow the same rule (`select(id | null)`). Below `xl` the open panel
+  covers the dock: a palette command whose hint belongs to the dock, and words it hands over (a "/" text naming no
+  command), close the panel first, so the dock shows them.
+- A coding link (row K3 of ui_launch_nav; user report 4) is one node: `treeOf(units, attended, asker, links = [])` adds
+  `link:<id>` (`linkNodeId`), labelled "link <n> · <tool>" (`linkLabel`), with an edge from its holder, its
+  status (`LINK_COLOUR` maps coding / checking / reviewing to working, committed / closed to filed, stopped, failed;
+  the card and the node's name say the link's own word, `MapNode.linkStatus`), its coder and toolkit as the tooltip
+  and its spend; a co-lead whose `UnitUpdate.link` names a link held hangs from that node, never from its holder
+  (its `parent` stays the holder, as production records it). The card is dashed with a pipeline icon
+  (`DEFINITION_ICON.link`); the legend counts units only. `RunMap`'s `links` come from `runs[id].links`.
 - Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session floats over the map in
   a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
   the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
@@ -472,7 +536,8 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   Figma / tldraw inspector). `useSession` (the shell invalidates it on that unit's `activity`). Header: the name
   (h2), its `StatusPill` ("stopped by X" when so), "for <duration>" (`durationSince(unit.since, useNow(5_000))`; none
   for a stopped unit, whose `since` may be the last working row's when the run reads dead), the session's
-  `cost_usd` (the unit's until it loads), the model. Tabs (shadcn `tabs`, controlled; Activity stays mounted
+  `cost_usd` (the unit's until it loads), the member and the model id (`model · model_id`, whichever exist; row M2); Details lists
+  Definition, Model (`provider · model_id`, else "not recorded"), Member (`model`), Runtime (`runtime`, else "not recorded"), Parent, Instance, Turns. Tabs (shadcn `tabs`, controlled; Activity stays mounted
   behind the others, `hidden` while they show, so its opened calls and the reader's place survive a switch; Brief
   and Details mount when shown; one visible `tabpanel` at a time): "Activity" (default), "Brief", "Details". The body of each scrolls;
   header, tab list and steer box stay. **Activity**: each turn (a region "Turn <id>" under a thin divider with its
@@ -526,10 +591,24 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   `open` true, not the launch ping) and their count, what `layout/Attention` reads from the open run's stream.
 - `notify.ts`: `showReply(reply)` (an error toast when `ok` is false), `showError(error)` (`errorText`),
   `REPORT_FILES`, `reportFileUrl(runId, version, file)`, `clock(iso)`, `dateTime(iso)`.
-- `common/FloatingPanel({label, title, closeLabel, onClose, children})`: React Flow's `<Panel position="top-right">`
-  (render it inside `AgentMap`'s `children`), a region named `label`, a header with `title` and a close button
-  named `closeLabel`; Escape (a window keydown, bubbling) closes it unless a Radix layer above already used the key
-  (`defaultPrevented`); in a text field of the panel holding words, Escape leaves the field and a second closes; `nowheel nopan nodrag`, so the map does not move under it.
+- `common/FloatingPanel({label, title, closeLabel, backTo?, waiting?, onClose, children})`: the frame of the panel of the
+  selected agent or seat: a region named `label` (a card filling its pane), a header with `title` and the control that
+  closes it. From `xl` that control is named `closeLabel` and reads "Close" beside its ×; below `xl` (the panel stands in
+  the dock's place) with `backTo` it reads "← <backTo>" and is named "Back to <backTo lower-cased>", with `waiting` (> 0)
+  shown as a count and appended to the name (", <n> needs you") (row N1): the run page passes "Conversation" and the
+  thread's `waitingCount`, the design page "Request". Escape (a window keydown, bubbling) closes it unless a Radix layer
+  above already used the key (`defaultPrevented`); in a text field of the panel holding words, Escape leaves the field
+  and a second closes. It remembers the element focused when it mounted (the node that opened it) and, unmounting with
+  focus lost to the body, focuses it again if it is still in the document (row N4). While it is mounted the sidebar
+  folds. `useWide()` is whether the window is `xl` (1280px) wide.
+- `common/PanelSplit({id, map, panel, dock})` (row P1, main's ruling option 1; `components/ui/resizable.tsx` is shadcn's
+  `resizable` over react-resizable-panels 4): the work area's one split. The `map` is always the group's first pane (one
+  element: opening a panel never remounts it). With a `panel` (a `FloatingPanel`, or null) from `xl` a second pane holds
+  it, drawn as a card, behind a handle (`role=separator`, "Resize agent panel", focusable, moved by the arrow keys; the
+  panel 28–62% of the two, 42% by default, the map at least 30%); the layout is saved per browser (`useDefaultLayout`,
+  localStorage key `auto_research.split.<id>`, user input only) and restored when the panel opens. Below `xl` the panel
+  is a 360px `aside` in the dock's place and the dock (`dock`: a fixed-width `aside`, outside the group) is not drawn,
+  kept mounted under `hidden` so what was typed in it stays (report 6: the dock showed through a panel laid over it).
 - `run/command.ts` `runCommand(text, {units, status(question), stop(), steer(agent, words), hint(text)}) → boolean`
   (false: not a command, nothing done), `COMMAND_WORDS`.
 - `common/CommandPalette({groups, onCommand?})`, `PaletteGroup {heading, items: PaletteItem[]}`, `PaletteItem {id (React's
@@ -606,7 +685,10 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `useRunStream`, `reopenRunStream` | api/stream.ts | the open run's stream into the store; open it again |
 | `Segment`, `BoxKind`, `UnitStatus`, `RunState`, `UnitKind`, `DesignCheck`, `DesignLaunch`, `isBox` | types/view.ts | names for parts of the contract types |
 | `useTheme`, `applyTheme`, `Theme` | store/theme.ts | light or dark |
-| `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore` | store/runView.ts | live run views |
+| `useRunView`, `RunViewState`, `RunViewStore`, `emptyRunView`, `resetRunViewStore`, `isLaunching` | store/runView.ts | live run views; whether the run is still launching |
+| `useLaunched`, `resetLaunchedStore` | store/launched.ts | the question this browser launched, by run id |
+| `Launching` | run/Launching.tsx | the launch's checks in place of the map |
+| `Stopping` | run/Stopping.tsx | the stream's stop steps over the map |
 | `useAuth` | store/auth.ts | signed-out flag |
 | `AppShell` | layout/AppShell.tsx | sidebar and page; opens the stream |
 | `SignInPage` | layout/SignInPage.tsx | shown after a 401 |
@@ -636,10 +718,12 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
 | `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the steer box and its reply |
+| `LinkPanel`, `linkPanelLabel`, `briefOf` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
 | `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
-| `FloatingPanel`, `FloatingPanelProps`, `PANEL_INSET`, `usePanelInset` | common/FloatingPanel.tsx | a panel floating over the map (over the dock below `xl`); the room a map leaves for it |
+| `FloatingPanel`, `FloatingPanelProps`, `useWide` | common/FloatingPanel.tsx | a panel's frame: header, back or close control, Escape, focus back; `xl` or wider |
+| `PanelSplit`, `PanelSplitProps` | common/PanelSplit.tsx | the map, the open panel and the dock: a resizable split from `xl`, the panel in the dock's place below |
 | `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open, and its text |
 | `useSidebarChoice`, `SidebarChoice`, `sidebarOpen`, `SIDEBAR_KEY`, `WIDE` | store/sidebar.ts | the person's sidebar choice, else the width's |
 | `CommandPalette`, `CommandPaletteProps`, `PaletteGroup`, `PaletteItem` | common/CommandPalette.tsx | the ⌘K palette |
@@ -796,3 +880,42 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-08 — Main's ruling on "/" answers: only `/status`, `/stop`, `/steer` are commands (`run/command.ts`
   `COMMAND_NAMES`, `commandOf`); any other text starting with "/" is the answer, sent unchanged; the palette's item
   reads "Send <text>" for it and hands it to the dock (`Dock`'s `handed`).
+- 2026-12-16 — Module ui_launch_nav, rows N1–N5 and P1 (web): the way back from an agent's panel. N1 `FloatingPanel`
+  `backTo`/`waiting` ("Back to conversation, N needs you" below `xl`, "Close" from it); N2 `AgentMap.onSelect(id | null)`
+  (the selected node again, the empty pane); N3 history (one pushed entry, replace on switching, back one on closing);
+  N4 focus returns to the opener; N5 a notice's text may shrink in the dock (`min-w-0`). P1 (main's ruling option 1):
+  `PanelSplit` and shadcn's `resizable` (react-resizable-panels 4.27: its `useDefaultLayout` keeps the width, not the
+  v3 `autoSaveId`); the panel is a pane (a card) between the map and the dock from `xl` and takes the dock's place
+  below, the dock not drawn (report 6); React Flow's `Panel` for the inspector, `PANEL_INSET` and `usePanelInset` are
+  gone; `AgentMap.rightInset` became `beside`, `panelView`'s `inset` too (its tests moved to the narrower pane). Pinned
+  tests at the default narrow width that click "Close session" or "Close seat" or look for the dock beside an open
+  panel now run at 1440 (`viewport`). Test scaffold: `test/polyfills.ts` gives a ResizeObserver entry its boxes,
+  user-event's pointer events their window (d3-zoom's mousedown on the pane) and a resize handle a rect out of every
+  pointer's reach (jsdom has no layout, so every pointer would start a drag).
+- 2026-12-16 — Rows M2, L3, S2 of ui_launch_nav: the stream handles `launch`, `link` and `stop` (store: `launch`, `links`,
+  `stop`; `isLaunching`; `store/launched.ts`); `Launching` in place of the map while a run launches (title, pill
+  and sidebar entry read Launching; the run and runs list refetched at `started`); `Stopping` over the map; Stop reads
+  "Stopping…" with the route's outcome and "Retry stop"; Resume reads "Resuming…" until the thread's resumed divider;
+  `SessionPanel` names the model id, provider, member and runtime. Types regenerated: `RunSummary` is `RunListItem`
+  (the server dropped the name). Tests: `run/LaunchNav.test.tsx` (the rows), `run/StopResume.test.tsx` (a stop held by
+  the stream, an earlier divider; mutation-checked).
+- 2026-12-16 — Row K3 of ui_launch_nav: a coding link is one node on the run map (`treeOf` links, `link:<id>`, the co-lead
+  hanging from it) with its panel `run/LinkPanel.tsx` (`?link=<id>`, in the same panel slot and history as a unit's session: Brief from the holder's `author_chain`, Coder from
+  `useLinkActivity`, CI, Review, Commit; no steer box); `runs[id].links` and the `link` event (W2 owns the full row).
+- 2026-12-16 — Review fixes of ui_launch_nav (web): a run that ended before it started stops "Launching" and says so
+  (`neverStarted` / `isLaunching`); a resume refused after its 202 ends "Resuming…" (`runSeq`, the run's refusal
+  notice); the stop button and the Stopping card hold only while the run runs, the card scrolls inside a bounded height and
+  collapses once stopped, the stream's stop hides the route's failure text, and the local stop reply is dropped at a
+  resume; below `xl` the dock-bound palette commands close the panel and the map's pane does not narrow
+  (`data-beside`); the panel frame is keyed on its selection, the overseer chip closes its panel; the launched
+  question lives in `sessionStorage`; a 404 ahead of a launching run's ledger shows loading, then the launch;
+  the setup clears the saved split layouts; narrow-width tests added.
+- 2026-12-17 — Review fixes of ui_launch_nav, after the server's: the Brief tab picks the item of the call that filed
+  the link (`link.call`, `link.brief_index`), not the first brief naming its tool; `useLinkActivity` fetches the whole
+  once, then `?after=` when `link.last_seq` moves, merging by seq; the stop state `refused` is gone (the server's
+  `ended`: the card reads "The run ended"). Types regenerated.
+- 2026-12-16 — Row C1 of ui_launch_nav: the user-facing text reads plainly and says "agent" where it said "unit" (the
+  dock's empty state and Telegram line, the steer hint, the stop and resume confirmations, "Stop sent. Waiting for the
+  run to confirm.", empty coder and CI panels, the overseer tooltip, seat help lines and caps, the launch toasts,
+  "Select a seat to edit it"); a refused resume ends "Resuming…" on the notice's `refused` mark, not on its words.
+  Types regenerated.

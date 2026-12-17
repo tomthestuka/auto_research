@@ -280,7 +280,7 @@ export function SeatForm({ index }: { index: number }) {
           </SelectContent>
         </Select>
       </Field>
-      <Field id={`${id}-summary`} label="Summary" help="One plain line on what it is for, shown to the units that may spawn it.">
+      <Field id={`${id}-summary`} label="Summary" help="What this agent is for, in one line. Agents that can start it see this.">
         <Input
           id={`${id}-summary`}
           value={typeof edits.summary === 'string' ? edits.summary : ''}
@@ -328,11 +328,11 @@ export function SeatForm({ index }: { index: number }) {
         />
       </Field>
       <div className="grid grid-cols-2 gap-3">
-        <Field id={`${id}-agents`} label="Agents" help="Its spawns stop once the run holds this many agents; empty: the run's cap.">
+        <Field id={`${id}-agents`} label="Agents" help="The most agents the run may hold. Leave empty for the run's limit.">
           <Input id={`${id}-agents`} type="number" min={1} step={1} value={cap('max_agents')} placeholder="the run's"
             onChange={(e) => setCap('max_agents', e.target.value)} className="tabular-nums" {...help('agents')} />
         </Field>
-        <Field id={`${id}-depth`} label="Depth" help="At most this many generations below the starting seats; empty: the run's cap.">
+        <Field id={`${id}-depth`} label="Depth" help="The most generations below the starting seats. Leave empty for the run's limit.">
           <Input id={`${id}-depth`} type="number" min={1} step={1} value={cap('max_depth')} placeholder="the run's"
             onChange={(e) => setCap('max_depth', e.target.value)} className="tabular-nums" {...help('depth')} />
         </Field>

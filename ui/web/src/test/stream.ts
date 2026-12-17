@@ -5,7 +5,7 @@ export interface StreamConnection {
   runId: string
   lastEventId: string | null
   closed: boolean
-  send(type: 'run' | 'unit' | 'conversation' | 'activity' | 'end' | 'error', seq: number, data: unknown): void
+  send(type: 'run' | 'launch' | 'unit' | 'link' | 'stop' | 'conversation' | 'activity' | 'end' | 'error', seq: number, data: unknown): void
   /** Ends the stream as the server does after a finished run's terminal `end` event. */
   close(): void
   /** Drops the connection with an error, as a server restart would; the EventSource then reconnects. */

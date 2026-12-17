@@ -33,7 +33,7 @@ rendered from that stored dict by every consumer (live stream, detached follower
 
 **Cost lives here, and only here.** Each priced LLM call is one level-10 `cost.call` event
 carrying the `CallCost` payload (role, member, provider, model, the token classes, litellm's
-prompt-side and completion-side dollars, `price_source`, the vendor's usage object), and *every* event carries `cost_usd_total`. The monitor JSONL is therefore
+prompt-side and completion-side dollars, `price_source`, the vendor's usage object; `instance` when a unit's turn made the call; `group` and `link` on the coder's calls, the coding link's own `coder.session_start` values), and *every* event carries `cost_usd_total`. The monitor JSONL is therefore
 the single source of truth for a run's spend as well as its trace ([J1]); there is no separate
 cost ledger, so per-run attribution is intrinsic and cannot drift. The accumulator itself lives in
 `observability.costs.CostMeter` and is attached as `RunMonitor.cost_meter` (duck-typed, so this
@@ -167,7 +167,8 @@ actor is not a unit's name — `run.*`, `preflight.*`, `store.*`, `env.*`, `cost
 model role; its data names the instance whose turn made the call since 2026-11-30, `instance`), the coding pipeline's
 `coder.*`/`gate.*`/`review.*` rows, and any router event naming a unit by a literal
 string that is not the seat's `agent_key`. The `unit` key is written only when set, so every other
-JSONL line is unchanged.
+JSONL line is unchanged. A coder's `coder.tool_use` line carries `id` (the vendor's call id) and Claude's `coder.tool_result` line
+`tool_use_id`, the id of the call it answers (Codex's use line holds its own output).
 
 ## Interfaces / Contracts
 - `RunMonitor(chatter=10, run_id=None, jsonl_path=None, stream=None, cost_meter=None)` creates one
@@ -328,3 +329,6 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
   line (`graph.runtime._end_ledger`); `result.json` retired, `run.metrics` read from the ledger. Residual (ruled): a
   ledger written before `run.end` existed reads died.
 - 2026-12-08 — Row LV6b-P (module ui_e2e): `metrics.PREFLIGHT` and `summary.PREFLIGHT` (= `hitl.router.PREFLIGHT`, a test pins them): the launch ping's question and answer count toward no message and no HITL raise.
+- 2026-12-16 — Rows R1, R2 (module ui_launch_nav): `unit.turn.start` carries `runtime` (the unit's model member's runtime); a coder's `cost.call` (role `coder`, booked under its holder's `instance`) carries `group` and `link`, the link's `coder.session_start` values; both additive, no `LEDGER_FORMAT` bump.
+- 2026-12-17 — Row R3 (module ui_launch_nav): a `coder.tool_use` line carries `id` (the vendor's call id) and a `coder.tool_result` line
+  `tool_use_id`; additive, no `LEDGER_FORMAT` bump. `summary` counts `*.tool_result` lines and reads neither field.

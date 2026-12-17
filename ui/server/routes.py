@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -22,12 +22,14 @@ from starlette.staticfiles import StaticFiles
 from auto_research import run_access
 from auto_research.schemas import ResearchRequest, Topology
 from auto_research.schemas.run_view import Channel, PlainSegment, Problem, RunSummary, SessionEntry
+from ui.server.fold import LINK_OPEN, LINK_REOPEN, RUN_START, link_activity
 from ui.server.models import (
     CheckBody,
     DesignSchemas,
     Duplicate,
     LaunchBody,
     Launched,
+    LinkActivity,
     Models,
     Problems,
     Refused,
@@ -75,16 +77,39 @@ def _waiting(summary: RunSummary) -> int:
     return sum(1 for query in run_access.open_questions(summary.id) if query.open and query.asked_by != PREFLIGHT)
 
 
+def _launching(summary: RunSummary) -> bool:
+    """Whether the run's process holds its lock and the ledger holds no ``run.start`` yet: its launch is
+    checking (a resume's ledger holds the first start already). Read only for a run that runs."""
+    if summary.state != "running":
+        return False
+    rows, _ = run_access.rows_from(summary.id, 0, needles=(f'"{RUN_START}"',))
+    return not any(row.get("event") == RUN_START for row in rows)
+
+
+def _item(summary: RunSummary) -> RunListItem:
+    return RunListItem(**dict(summary), waiting=_waiting(summary), launching=_launching(summary))
+
+
 @router.get("/runs")
 def list_runs() -> list[RunListItem]:
-    """Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`)."""
-    return [RunListItem(**dict(summary), waiting=_waiting(summary)) for summary in run_access.runs()]
+    """Every run with a ledger, newest started first, each with what awaits the human (:func:`_waiting`) and
+    whether its launch is still running (:func:`_launching`)."""
+    return [_item(summary) for summary in run_access.runs()]
 
 
-@router.get("/runs/{run_id}", response_model=RunSummary, responses=_ABSENT)
+@router.get("/runs/{run_id}", response_model=RunListItem, responses=_ABSENT)
 def run_summary(run_id: str) -> Any:
+    """One run as the list shows it. A run whose process holds its lock before its first ledger line (the
+    store starts first) reads running and launching, not absent."""
     summary = run_access.run_summary(run_id)
-    return _no_run(run_id) if summary.state == "absent" else summary
+    if summary.state == "absent":
+        # The lock is read after the ledger: a run that wrote its first line between the two reads is found.
+        if not run_access.is_running(run_id):
+            return _no_run(run_id)
+        summary = run_access.run_summary(run_id)
+        return _item(summary) if summary.state != "absent" else RunListItem(id=run_id, state="running",
+                                                                           launching=True)
+    return _item(summary)
 
 
 @router.get("/runs/{run_id}/units/{instance}/session", response_model=UnitSession, responses=_ABSENT)
@@ -92,6 +117,25 @@ def session(run_id: str, instance: str) -> Any:
     """A unit's whole recorded conversation, turn by turn (no turns for an instance the run never had):
     ``run_access.session``'s, each task's brief and each toolkit tool's name added (:func:`_unit_session`)."""
     return _unit_session(run_id, instance) if _exists(run_id) else _no_run(run_id)
+
+
+#: The lines ``link_activity`` folds (the coder's lines, the link's open and reopen), so the route parses no other.
+_LINK_NEEDLES = ('"coder.', f'"{LINK_OPEN}"', f'"{LINK_REOPEN}"')
+
+
+@router.get("/runs/{run_id}/links/{link:path}/activity", response_model=LinkActivity, responses={
+    404: {"model": Refused, "description": "No such run, or no such coding link in it."}})
+def activity(run_id: str, link: str, after: int | None = Query(
+        default=None, ge=0, description="Only the entries written or completed after this ledger sequence "
+                                        "(a tool use whose result came after it is one).")) -> Any:
+    """What a coding link's coder did, in ledger order: its texts and its tool uses with their results
+    (``fold.link_activity``). ``link`` is the link's id, ``<group>#<brief_id>`` (a group holds a ``/``: the
+    id is URL-encoded, and read to the route's end)."""
+    if not _exists(run_id):
+        return _no_run(run_id)
+    rows, _ = run_access.rows_from(run_id, 0, needles=_LINK_NEEDLES)
+    found = link_activity(rows, link, after)
+    return found if found is not None else _reason(404, f"no link {link} in run {run_id}")
 
 
 #: The history part a tool result's ledger line carries (``agents.history``: ``data.history.part``).

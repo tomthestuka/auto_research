@@ -1255,7 +1255,9 @@ production symptom in miniature.
 
 Both stream the same `coder.*` events (`coder.session_start`, `coder.text`, `coder.tool_use`,
 `coder.tool_result`, `coder.turn_end`), which is what makes two harnesses comparable inside one
-campaign.
+campaign. A `coder.tool_use` line carries the vendor's `id` of the call (Claude: `ToolUseBlock.id`; Codex: the item's
+`id`) and Claude's `coder.tool_result` line the `tool_use_id` it answers, so a result is joined to its call by id even
+when an earlier call was never answered; Codex's use line holds its own output and has no result line.
 
 **Not every pairing is proven.** `UNVERIFIED_PAIRINGS` marks the ones configured correctly and
 never run against the real service, and `check_coder_harness_supported` raises a
@@ -2441,6 +2443,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
 - `coder.events.emit` / `cap_text(text, limit)` — the shared ledger emission, so a backend
   records without importing the flow that drives it; `cap_text` bounds only one-line summaries and
   model-visible notes, ledger data fields are recorded whole. `merge_flow._emit`/`_cap_text` alias them.
+  `coder.events.link_of(monitor)` reads the coding link (`group`, `link`) off a `merge_flow.LinkTagged` monitor; each harness
+  passes it to the cost meter so the coder's `cost.call` lines name the link (row R2, module ui_launch_nav).
 - `merge_flow.AuthoringSession.run_ci()` → `str` — the coder's `run_ci` (above); `merge_flow.ci_run_text(run)`
   → what the coder reads.
 - `gate.run_tests_job(worktree, tool_spec, *, runner=None, target=None)` → `gate.CiTestRun(passed, jobs, checks)` —
@@ -2762,3 +2766,6 @@ says otherwise.
 - 2026-12-16 — Module colead_shell, rows ST1, ST2: the gate's test runs leave the event loop (`_default_test_runner` → `_default_test_run` in a thread, a cancel kills its pytest); the run's stop halts every open coding session at its request (`AuthoringSession.halt`: CI runs stopped, `run_ci` and env tools answer not run, the coder interrupted through the new `CodingPipeline.interrupt`, the drive cancelled).
 - 2026-12-16 — Module colead_shell, review of ST1/ST2: the halt reaches the gate under way (`run_gate(runner=)`, `gate._stops_with`, `gate.stopped`, no verdict), a session halted before it registered starts no drive (`start_drive`, `send` → `not_run`, `_turn`), `run_ci` re-checks the halt after its brief read, `aclose` cancels the halt's interrupt, Codex's turn-already-over answer is not an error.
 - 2026-12-16 — Module colead_shell, stop join fix: a gate the halt stops, or does not start, ends the holder's call as the stop's cancel does (`halt(control)` keeps the run's control; `_gate_stopped` holds at `StopGate.hold` and raises `CancelledError`), so it is answered nothing, records no `pipeline.link.counts` and the submit's submission is given back.
+- 2026-12-16 — Row R2 (module ui_launch_nav): both coder harnesses book their spend with `coder.events.link_of(self._monitor)`, so a coder's `cost.call` carries `group` and `link` (the link's `coder.session_start` values).
+- 2026-12-17 — Row R3 (module ui_launch_nav): both coder harnesses record the call's `id` on `coder.tool_use` and Claude's
+  `coder.tool_result` records `tool_use_id`; additive, no `LEDGER_FORMAT` bump (the UI fold joins by them).

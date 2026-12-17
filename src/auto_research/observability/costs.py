@@ -17,6 +17,7 @@ Calls made with no meter installed (a bare probe script, an isolated live test) 
 accumulated; wire a meter (``install_cost_meter(monitor=…)``) when such a caller wants the record.
 """
 
+from collections.abc import Mapping
 from contextvars import ContextVar
 from pathlib import Path
 from threading import Lock
@@ -252,18 +253,19 @@ class CostMeter:
 
     async def record_call(
         self, role: str, config: RoleModelConfig, usage: ModelUsage, *, failed_attempt: bool = False,
-        billed: str = "api",
+        billed: str = "api", link: Mapping[str, Any] | None = None,
     ) -> CallCost:
         """Price one provider call, add it to the running total, and log a ``cost.call`` event;
         ``failed_attempt`` marks a call that raised after billing (``CallCost.failed_attempt``),
-        ``billed`` who pays for it (``CallCost.billed``)."""
+        ``billed`` who pays for it (``CallCost.billed``), ``link`` the coding link it served
+        (:meth:`record`)."""
 
         cost = cost_for_call(role, config, usage, self.prices)
         if failed_attempt:
             cost = cost.model_copy(update={"failed_attempt": True})
         if billed != "api":
             cost = cost.model_copy(update={"billed": billed})
-        await self.record(cost)
+        await self.record(cost, link=link)
         return cost
 
     async def record_session_total(
@@ -276,6 +278,7 @@ class CostMeter:
         session_id: str,
         cumulative_usd: float,
         billed: str = "api",
+        link: Mapping[str, Any] | None = None,
     ) -> float:
         """Record an externally-priced session's **delta** and return it.
 
@@ -297,11 +300,13 @@ class CostMeter:
             price_source=CLAUDE_SDK,
             billed=billed,
         )
-        await self.record(cost)
+        await self.record(cost, link=link)
         return delta
 
-    async def record(self, cost: CallCost) -> None:
-        """Accumulate one priced call, then emit its ``cost.call`` monitor event.
+    async def record(self, cost: CallCost, *, link: Mapping[str, Any] | None = None) -> None:
+        """Accumulate one priced call, then emit its ``cost.call`` monitor event; ``link`` (a coder's
+        call: ``group`` and ``link`` of the coding link it served, as its ``coder.session_start`` names
+        them) joins the event's data when given.
 
         The total is updated **before** the event is recorded (and the lock released before that
         call) so the event's own stamped ``cost_usd_total`` already includes this call, and the
@@ -328,7 +333,8 @@ class CostMeter:
                     f"{cost.role}/{cost.member} ${cost.total_cost_usd:.4f} "
                     f"({cost.price_source})" + (" failed attempt" if cost.failed_attempt else "")
                 ),
-                data={**cost.model_dump(mode="json"), **({"instance": instance} if instance else {})},
+                data={**cost.model_dump(mode="json"), **({"instance": instance} if instance else {}),
+                      **dict(link or {})},
             )
         except Exception:  # noqa: BLE001 — cost accounting never breaks a real model call
             pass
