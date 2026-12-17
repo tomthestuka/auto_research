@@ -446,3 +446,130 @@ def test_a_landed_commit_is_never_recorded_failed_even_when_its_record_faults(ru
     assert [r["data"]["outcome"] for r in later if r["event"] == "pipeline.link.reopen"] == ["adopted"]
     assert not [r for r in later if r["event"] == "analyst.tool.authored"
                 and r["data"]["result"]["status"] == "failed"]
+
+
+# ── a link that waited in the merge queue, landed again at the restart (module stage_retry) ─────────
+
+
+def _queued_at_the_stop(run, live, session):
+    """The run stops while the link's approved change waits in the merge queue: another landing holds
+    the toolkit's lock (``merge_queue.toolkit_lock``), and the stop's cancel ends the holder's call after
+    the queue line. Nothing landed; the submission in flight wrote no counts line."""
+    from auto_research.sandbox.merge_queue import QUEUE_EVENT, toolkit_lock
+
+    async def go():
+        async with toolkit_lock("research_toolkit"):
+            call = asyncio.ensure_future(run.submit(live, session, approved=True))
+            async with asyncio.timeout(20):  # a hang guard
+                while not [r for r in run.rows() if r.get("event") == QUEUE_EVENT]:
+                    await asyncio.sleep(0.02)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+
+    asyncio.run(go())
+
+
+def _restored_ci(monkeypatch, answers):
+    """The CI pipeline of the sessions the restore builds (``gate.run_gate``, the default gate hook's): its
+    n-th run answered by ``answers[n]``, ``None`` a pass over the tree's changeset as the real one reads
+    it (``gate.changeset_manifest``, what binds the queued verdict)."""
+    from auto_research.sandbox import gate
+    from tests.test_merge_flow import _PASSING_JOBS
+
+    answers = list(answers)
+
+    async def run_gate(worktree, spec, **kwargs):
+        answer = answers.pop(0) if answers else None
+        return answer if answer is not None else GateReport(
+            passed=True, jobs=_PASSING_JOBS, manifest=gate.changeset_manifest(worktree, kwargs.get("target")))
+
+    monkeypatch.setattr(gate, "run_gate", run_gate)
+
+
+def test_a_counted_landing_give_back_at_the_restart_is_on_the_ledger_for_the_next_resume(run, monkeypatch,
+                                                                                       tmp_path):
+    """The run stopped while a link waited to land; at the restart its landing is charged, the base has
+    moved and the landing's CI run there cannot judge the change, retries spent: the give-back counts the
+    submission (main's ruling Q2). The restart's reopen line and a counts line hold the charge, so a second
+    stop and resume reopens the link with it."""
+    from auto_research.run_control import RunControl
+    from tests.invariants.drivers import coder_edit
+    from tests.test_stage_retry import _infra_gate, stage_retries
+
+    stage_retries(tmp_path, monkeypatch, retries=0, wait_s=0)
+    run.coder.load([coder_edit(), {}])
+    live = run.chain()
+    session = asyncio.run(run.file_and_open(live, "t1", "c1"))
+    _queued_at_the_stop(run, live, session)
+    (run.root / "README.md").write_text("a sibling landed\n")
+    _git(run.root, "commit", "-qam", "a sibling landed")
+    _restored_ci(monkeypatch, [None, _infra_gate("passing")])
+    rows = run.rows()
+    mark = len(rows)
+    run.holder.run_control = RunControl()
+    first = run.chain()
+    asyncio.run(first.restore(rows, HOLDER, "t1"))
+    (group,) = first.groups.values()
+    later = run.after(mark)
+    assert group.session.submits_used == 1
+    (returned,) = [r["data"] for r in later if r["event"] == "pipeline.land.returned"]
+    assert returned["reason"] == "infrastructure" and returned["counted"] is True, returned
+    (reopened,) = [r["data"] for r in later if r["event"] == "pipeline.link.reopen"]
+    assert reopened["outcome"] == "reopened" and reopened["submits_used"] == 1, reopened
+    counts = [r["data"] for r in later if r["event"] == "pipeline.link.counts"]
+    assert counts and counts[-1]["submits_used"] == 1, counts
+    # A second stop before the holder submits again (its cleanup closes the session); the next resume
+    # reopens the link with the charge.
+    asyncio.run(group.session.aclose())
+    rows = run.rows()
+    second = run.chain()
+
+    async def restore():
+        await second.restore(rows, HOLDER, "t1")
+        (again,) = second.groups.values()
+        await again.session._drive_task
+        return again
+
+    again = asyncio.run(restore())
+    run.sessions.append(again.session)
+    assert again.session.submits_used == 1
+
+
+@pytest.mark.parametrize("spent", [False, True], ids=["retried", "spent"])
+def test_a_queued_links_restored_ci_run_retries_a_passing_infrastructure_failure(run, monkeypatch, tmp_path,
+                                                                                spent):
+    """At the restart the CI pipeline runs again on the queued link's restored tree and cannot judge it (a
+    passing cause outside the change): its gate stage runs it again in place and the link lands; with its
+    retry spent the holder is told the CI pipeline could not judge the restored tree, naming the cause, and
+    the submission is not charged (nothing landed; a submission in flight is not charged)."""
+    from auto_research.run_control import RunControl
+    from tests.invariants.drivers import coder_edit
+    from tests.test_stage_retry import _infra_gate, stage_retries
+
+    stage_retries(tmp_path, monkeypatch, retries=1, wait_s=0)
+    run.coder.load([coder_edit()])
+    live = run.chain()
+    session = asyncio.run(run.file_and_open(live, "t1", "c1"))
+    _queued_at_the_stop(run, live, session)
+    _restored_ci(monkeypatch, [_infra_gate("passing"), _infra_gate("passing") if spent else None])
+    rows = run.rows()
+    mark = len(rows)
+    run.holder.run_control = RunControl()
+    restored = run.chain()
+    asyncio.run(restored.restore(rows, HOLDER, "t1"))
+    later = run.after(mark)
+    retries = [r["data"] for r in later if r["event"] == "pipeline.stage.retry"]
+    assert [(r["stage"], r["attempt"]) for r in retries] == [("gate", 1)], retries
+    (reopened,) = [r["data"] for r in later if r["event"] == "pipeline.link.reopen"]
+    (told,) = run.holder.run_control.drain_steer(HOLDER)
+    if spent:
+        (group,) = restored.groups.values()
+        run.sessions.append(group.session)
+        assert reopened["outcome"] == "reopened" and reopened["submits_used"] == 0, reopened
+        assert group.session.submits_used == 0
+        assert "could not judge its restored tree" in told and "the throwaway store did not start" in told, told
+        assert "does not pass on its restored tree" not in told, told
+    else:
+        assert reopened["outcome"] == "landed", reopened
+        assert restored.result_of["spec1"].status == "committed"

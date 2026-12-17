@@ -831,7 +831,11 @@ same-turn call, the coders follow the toolkit).
   (or an intent the branch does not hold) → **landed again** (`_land_again`: the tree restored from
   its last submission, the CI pipeline run again, the co-lead's recorded verdict carried only for the
   identical changeset, manifest hash and brief version, then `session.commit` through the queue; a
-  landing that does not go through leaves the link open); else → **reopened**
+  landing that does not go through leaves the link open). Its CI run goes through `gate_stage`, so a passing
+  infrastructure failure runs again in place, and one it cannot get past is told as the CI pipeline unable to
+  judge the restored tree, uncharged; the landing charges the submission, and a give-back that counts it
+  (`merge_queue.COUNTED_RETURNS`) writes a `pipeline.link.counts` line, so a second stop resumes with the charge;
+  the `pipeline.link.reopen` line records the session's counters; else → **reopened**
   (`build_authoring_session(reopen=merge_flow.Reopen(base, patch, entry))`: a fresh worktree at the
   base persisted beside the ledger, the snapshot the link's last `authoring.snapshot.saved` line names
   applied, the coder told what its last CI run and verdict said, read off the ledger; its coder started
@@ -2280,8 +2284,8 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   (`Chain._open_colead`, `Chain._end_colead`). No REPL for the co-lead (decided, main told).
 - 2026-12-04 — Row C1-fix (main's rulings): a co-lead shell or CI store that does not start is the review
   turn's recorded failure (`units.colead.ShellStartFailed`), answered to the holder as `VerdictUnfiled` stop
-  `infrastructure` (`roles.VerdictUnfiled`; a passing failure as a vendor's transient stop is, retried within the
-  review stage since module stage_retry),
+  `infrastructure` (`roles.VerdictUnfiled`; like a vendor's transient stop it is a passing failure, and since
+  module stage_retry the review stage retries it with a fresh review turn),
   never an error answered per shell call; a fault in the co-lead's own code still ends the holder's turn
   (2026-11-18). A stop completed at a resume leaves pipeline members out (`units.run.ledger_parents`, so
   `stopped_set`): no `unit.stop` for a co-lead; `Pipeline.close_stopped` ends each closed link's co-lead
@@ -2326,3 +2330,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Row R1 (module ui_launch_nav): `unit.turn.start` names its `runtime` (`units.runtime.runtime_name`, the name `driver_for` wires the driver from), so the agent map reads a unit's runtime from the record; additive, no `LEDGER_FORMAT` bump (every reader of the line reads named keys; `TurnRecord.start` keeps the whole dict).
 - 2026-12-17 — Row H1 (module ui_harness): the spawner's child opener and `open_link_colead` pass `runtime=runtime_name(unit)` to `open_instance`; every `unit.spawn` names the harness, at launch, spawn and resume.
 - 2026-12-17 — Module stage_retry, row SR1: `COUNTERS = ("submits_used", "debates_used")`; the refund counters `colead_refunds` and `infra_refunds` are gone (a stage retries its passing failure within the holder's call, `AuthoringSession.gate_stage` / `review_stage`).
+- 2026-12-17 — Module stage_retry, review fixes: `Chain._land_again` runs the restored tree's CI through `AuthoringSession.gate_stage` (a passing infrastructure failure retried in place; one it cannot pass told as the CI pipeline unable to judge the restored tree, uncharged) and writes `record_counts` after a counted landing give-back; the `pipeline.link.reopen` line records the restored session's counters, so a second stop resumes with a charge made at the restart.
