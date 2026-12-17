@@ -540,7 +540,7 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]), reconciler, 
   unit's `store.keys.Credentials`, passed by `units.wiring.store_records` for a producer), every product
   of its store still `claimed` by that login's principal (`catalog.fail`, reason `RELEASE_REASON`, "the
   call that claimed it ended without a commit"; the connection bounded as the window's read is,
-  `statement_timeout` 10 s, `lock_timeout` 5 s). The unit runs one call at a time (the bracket's lock), so
+  `statement_timeout` 10 s, which bounds a wait on the row lock too). The unit runs one call at a time (the bracket's lock), so
   every claim its login holds at a call's open or close belongs to an ended call. A fail refused because
   the product is no longer claimed or no longer this login's (a commit that landed first, a takeover) is
   skipped. At the close, a catalog that does not answer, or refuses otherwise, leaves a note on the call's
@@ -1413,4 +1413,4 @@ current behaviour; this list keeps each one-line.
   `_lineage_flags` walks (product, generation); the qualifier reads the candidate's and each input version's
   generation; the CI seed stamps its claim's generation.
 - 2026-12-17 — Module flag_generation G3 (main's ruling: a claim does not outlive the call that opened it): `StoreRecords(producer=)` (the unit's own catalog login, passed by `units.wiring.store_records` for a producer) and `_release`: each call's close gives up every claim the unit's login still holds (`catalog.fail`, `RELEASE_REASON`), so a call the sandbox killed leaves no live claim a retry would renew; a release the catalog could not record is noted on the call's text and retried at the next close. Cost: a killed call's uncommitted bytes are never adopted.
-- 2026-12-17 — Module flag_generation G3 review fixes: the release runs at each call's open too (F1: a retry as the next call after a release the catalog could not record no longer renews the failed generation; a failed release at the open refuses the call, `StoreUnreachable` or `StoreRecordError`); held claims filtered on the producer login's principal (F7); its connection bounded by `statement_timeout` and `lock_timeout` (F6); docs say adoption of a killed call's production survives only a runtime not resumed within the lease, and a view without a producer login releases nothing (F2, F8).
+- 2026-12-17 — Module flag_generation G3 review fixes: the release runs at each call's open too (F1: a retry as the next call after a release the catalog could not record no longer renews the failed generation; a failed release at the open refuses the call, `StoreUnreachable` or `StoreRecordError`); held claims filtered on the producer login's principal (F7); its connection bounded by `statement_timeout`, which bounds a row-lock wait too (F6); docs say adoption of a killed call's production survives only a runtime not resumed within the lease, and a view without a producer login releases nothing (F2, F8).

@@ -533,7 +533,7 @@ class StoreRecords:
 
         login = self.producer.principal  # the login that runs the fail: its claims only
         with catalog.connect(self.producer.dsn(), autocommit=True,
-                             options="-c statement_timeout=10000 -c lock_timeout=5000") as conn:
+                             options="-c statement_timeout=10000") as conn:
             try:
                 held = [row[0] for row in conn.execute(
                     "SELECT recipe_hash FROM catalog.product WHERE state = 'claimed' AND owner = %s "
