@@ -177,6 +177,12 @@ def _children() -> set[int]:
 #: bound only decides how long a failure takes.
 _EXIT_GRACE_S = 5.0
 
+#: How long the run's own tasks may take to finish closing once a cancel cut the teardown short: the
+#: shell the cancel cut goes on closing in its task, bounded by the mcp client's wait for its exit and
+#: then its terminate step (2 s each, ``mcp.client.stdio``); a shell the teardown never stopped waits
+#: forever, so the bound only decides how long a failure takes.
+_CLOSE_BOUND_S = 10.0
+
 
 def _outliving(pids: set[int]) -> dict[int, str]:
     """Each of ``pids`` still running (a zombie has ended) once ``_EXIT_GRACE_S`` has passed, with its
@@ -227,10 +233,13 @@ def test_a_cancelled_teardown_still_ends_every_shell_and_opener_and_removes_ever
         assert started and all(w.opener.is_alive for w in workers)
         with pytest.raises((TimeoutError, asyncio.CancelledError)):
             await asyncio.wait_for(processes.shutdown(), timeout=0.01)
-        return started
+        # The processes are read here, inside the loop, once the run's own tasks have finished, none of
+        # them cancelled: what ended them is the teardown, never asyncio.run's cancel of the tasks it left.
+        if others := asyncio.all_tasks() - {asyncio.current_task()}:
+            await asyncio.wait(others, timeout=_CLOSE_BOUND_S)
+        return _outliving(started)
 
-    started = asyncio.run(go())
-    alive = _outliving(started)
+    alive = asyncio.run(go())
     assert not alive, f"processes outlived the cancelled teardown: {alive}"
     assert not any(w.opener.is_alive for w in workers)
     assert not any(tmp.exists() for tmp in tmps), "a unit's /tmp outlived the cancelled teardown"
