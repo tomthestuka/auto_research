@@ -339,9 +339,11 @@ def block(state: dict, previous: dict | None, held: bool, seen: set[str] | None 
     fresh = []
     pending = list(alerts(state))
     if died(state, held):
+        # The line count leads the text, inside the signature: a resumed run that dies again has written
+        # lines since, so its death is a new alert, never "already reported".
         pending.append(
-            f"BACKEND DIED: the run's lock is free and its ledger ends without run.end (last event "
-            f"`{state['last_event']}`, phase {state['phase']})"
+            f"BACKEND DIED at ledger line {state['lines']}: the run's lock is free and its ledger ends "
+            f"without run.end (last event `{state['last_event']}`, phase {state['phase']})"
         )
     for alert in pending:
         # Signature is the alert's kind plus its payload, so "rotation happened" fires once while
@@ -361,6 +363,8 @@ def block(state: dict, previous: dict | None, held: bool, seen: set[str] | None 
 
 
 def main() -> int:
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit("usage: trial_heartbeat.py <ledger_dir> <notes_file> [interval_s]")
     ledger_dir = Path(sys.argv[1])
     notes = Path(sys.argv[2])
     interval = int(sys.argv[3]) if len(sys.argv) > 3 else 1800
