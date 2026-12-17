@@ -551,7 +551,12 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   `Collapsible`, `aria-expanded`) named by its `title` (the toolkit tool's own name), else its `name`, opening on
   the full tool name (when the title differs), the arguments (JSON) and the `tool_result` of its `call_id` in the
   same turn ("failed" and the result headed "Error" when `is_error`; "no result yet" without one); a result with
-  no call drawn on its own ("Result of <title or name>"). The loading, error and "No turns yet" states live here;
+  no call drawn on its own ("Result of <title or name>"). After the turns, when the human sent the unit steers
+  (`unit.steers`, row H5: from the stream, so they survive switching panels and reloading), a region "Steers you
+  sent" lists them in the order sent, each with "You sent <time ago>", its text as one element, and its state:
+  "Queued: delivered at the agent's next step", "Delivered in turn <turn>" or "Not delivered: <reason>", with the
+  time of that state (`relativeAgo`, the exact time on hover); it shows also with no turns yet. The steer box's
+  own reply line is unchanged. The loading, error and "No turns yet" states live here;
   new entries scroll it to the end while the reader is there (within 24 px), never while they scrolled up; the
   place is kept while the tab is hidden and restored when it shows (a block-bodied layout effect setting the
   scroller's own `scrollTop`, so no ancestor such as the map's box moves). **Brief**: one task (the one a "Brief received" line opened, else the latest; a tab
@@ -934,3 +939,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-16 — Review ui_harness FX: a starting seat's map hover keeps its harness when its spawn records no model
   (`withHarness(definition · model, runtime)`); a link's header, Coder fact and map hover show the harness only beside
   a coder; stale `test.fails` comments removed; Vitest cases for both.
+- 2026-12-16 — Row H5 of ui_harness (the user's report: a steer looked dropped once they switched panels, so they
+  sent it twice): the Activity lists the steers the human sent the agent from `unit.steers` (the ledger), each with
+  its text, when it was sent and its state (queued, delivered in a turn, not delivered and why); new steers count
+  toward the scroll to the end.

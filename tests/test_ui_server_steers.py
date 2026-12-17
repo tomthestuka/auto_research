@@ -17,10 +17,6 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import pytest
-
-H5 = pytest.mark.xfail(strict=True, reason="row H5 of ui_harness: the run view keeps the human's steers per agent")
-
 
 def _channel(path: Path, *agents: str):
     """A run's channel over the ledger ``path``, with ``agents`` opened on it."""
@@ -47,7 +43,6 @@ def _steers(path: Path) -> dict[str, list]:
             for e in view.snapshot() if e.type == "unit"}
 
 
-@H5
 def test_h5_a_steer_waits_queued_until_the_agents_next_step_shows_it(tmp_path):
     """Two steers to the lead while it is inside one long call: both read queued, in the order sent, each with
     the time it was sent; once its next step shows the first, that one reads delivered in that turn."""
@@ -71,7 +66,6 @@ def test_h5_a_steer_waits_queued_until_the_agents_next_step_shows_it(tmp_path):
     assert all(s.sent_at for s in lead.steers) and lead.steers[0].state_at, lead.steers
 
 
-@H5
 def test_h5_a_steer_shown_then_handed_back_unread_is_queued_again(tmp_path):
     path = tmp_path / "monitor.jsonl"
     control = _channel(path, "lead")
@@ -83,7 +77,6 @@ def test_h5_a_steer_shown_then_handed_back_unread_is_queued_again(tmp_path):
     assert _steers(path)["lead"] == [("Check the background.", "queued", None, None)]
 
 
-@H5
 def test_h5_a_cleared_steer_reads_not_delivered_with_why(tmp_path):
     path = tmp_path / "monitor.jsonl"
     control = _channel(path, "lead")
@@ -92,7 +85,6 @@ def test_h5_a_cleared_steer_reads_not_delivered_with_why(tmp_path):
     assert _steers(path)["lead"] == [("Stop fitting.", "not_delivered", None, "the run was stopped")]
 
 
-@H5
 def test_h5_only_the_humans_steers_are_listed_each_under_the_agent_it_was_sent_to(tmp_path):
     """A child's report, a peer's message and the human's reply to a question reach the same inbox; they are
     not steers the human sent and are not listed. A steer to the worker is listed under the worker only."""

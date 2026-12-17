@@ -13,7 +13,7 @@ import { errorText, steer } from '@/api/client'
 import { useSession } from '@/api/queries'
 import { Cost } from '@/common/Cost'
 import { withHarness } from '@/common/harness'
-import { durationSince, useNow } from '@/common/relativeTime'
+import { durationSince, relativeAgo, useNow } from '@/common/relativeTime'
 import { Segments } from '@/common/Segments'
 import { StatusPill, statusWords } from '@/common/StatusDot'
 import { ValueBox } from '@/common/ValueBox'
@@ -23,7 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
-import type { UnitSession, UnitSessionEntry, UnitSessionTurn, UnitUpdate } from '@/types/api'
+import type { UnitSession, UnitSessionEntry, UnitSessionTurn, UnitSteer, UnitUpdate } from '@/types/api'
 import { isBox, type Segment } from '@/types/view'
 
 /** Segments as preformatted text: plain words as they read, boxes drawn (a tool's output is not markdown). */
@@ -167,6 +167,53 @@ function Turn({ turn, tasks, onBrief }: { turn: UnitSessionTurn; tasks: Map<Unit
   )
 }
 
+/** A time as the app reads one ("5 minutes ago"), the exact time on hover; nothing when none was recorded. */
+function Ago({ iso, now }: { iso: string | null; now: number }) {
+  const ago = relativeAgo(iso, now)
+  return ago && iso ? <time dateTime={iso} title={new Date(iso).toLocaleString()}>{ago}</time> : null
+}
+
+/** Where a steer stands, in words: its state from the ledger (row H5), with the turn that read it. */
+function steerState(steer: UnitSteer): string {
+  if (steer.state === 'queued') return 'Queued: delivered at the agent\'s next step'
+  if (steer.state === 'delivered') return steer.turn ? `Delivered in turn ${steer.turn}` : 'Delivered'
+  return steer.reason ? `Not delivered: ${steer.reason}` : 'Not delivered'
+}
+
+/** One steer the human sent this agent: its text, when it was sent, and where it stands (row H5). */
+function SteerLine({ steer, now }: { steer: UnitSteer; now: number }) {
+  return (
+    <li className="rounded-lg border border-l-2 border-l-primary/50 bg-muted/30 px-3 py-2.5">
+      <p className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
+        <ArrowUp aria-hidden="true" className="size-3.5" /> You sent <Ago iso={steer.sent_at} now={now} />
+      </p>
+      <p className="text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{steer.text}</p>
+      <p className={cn('mt-1.5 text-[11.5px]', steer.state === 'not_delivered' ? 'text-destructive' : 'text-muted-foreground')}>
+        {steerState(steer)}
+        {steer.state !== 'queued' && steer.state_at && <> · <Ago iso={steer.state_at} now={now} /></>}
+      </p>
+    </li>
+  )
+}
+
+/** The steers the human sent this agent, in the order sent, from the run's stream (the ledger): they stay when
+ *  the panel closes or the page reloads. */
+function Steers({ steers }: { steers: UnitSteer[] }) {
+  const now = useNow()
+  return (
+    <section aria-label="Steers you sent" className="space-y-3 px-4 pt-3 pb-1">
+      <div className="flex items-center gap-2 text-[10.5px] text-muted-foreground" aria-hidden="true">
+        <span className="h-px flex-1 bg-border" />
+        <span>Steers you sent</span>
+        <span className="h-px flex-1 bg-border" />
+      </div>
+      <ul className="space-y-3">
+        {steers.map((steer) => <SteerLine key={steer.msg_id} steer={steer} now={now} />)}
+      </ul>
+    </section>
+  )
+}
+
 /** Within this many pixels of the end, the reader is at the end, and new entries keep it there. */
 const AT_END_PX = 24
 
@@ -179,9 +226,10 @@ function Activity({ unit, session, tasks, onBrief, shown }: {
   shown: boolean
 }) {
   const turns = session.data?.turns ?? []
+  const steers = unit.steers ?? []
   const byEntry = new Map(tasks.map((t) => [t.entry, t]))
   const scroller = useRef<HTMLDivElement>(null)
-  const count = turns.reduce((n, t) => n + (t.entries?.length ?? 0), 0)
+  const count = turns.reduce((n, t) => n + (t.entries?.length ?? 0), steers.length)
   // where the reader is: at the end (new entries keep them there), else the offset they scrolled to, kept while
   // the tab is hidden (a hidden box forgets its offset)
   const place = useRef({ atEnd: true, top: 0 })
@@ -202,7 +250,7 @@ function Activity({ unit, session, tasks, onBrief, shown }: {
       {session.isPending && <p className="px-4 py-3 text-[13px] text-muted-foreground">Loading the session…</p>}
       {session.isError && <p role="alert" className="px-4 py-3 text-[13px] text-destructive">{errorText(session.error)}</p>}
       {session.isSuccess && turns.length === 0 && (
-        <div className="grid h-full place-items-center px-8 text-center">
+        <div className={cn('grid place-items-center px-8 text-center', steers.length ? 'py-6' : 'h-full')}>
           <div>
             <p className="text-sm font-medium">No turns yet</p>
             <p className="mt-1 text-[13px] text-muted-foreground">{unit.instance} starts when its parent briefs it. Its turns appear here as they happen.</p>
@@ -210,6 +258,7 @@ function Activity({ unit, session, tasks, onBrief, shown }: {
         </div>
       )}
       {turns.map((turn, i) => <Turn key={`${i}:${turn.id}`} turn={turn} tasks={byEntry} onBrief={onBrief} />)}
+      {steers.length > 0 && <Steers steers={steers} />}
     </div>
   )
 }
