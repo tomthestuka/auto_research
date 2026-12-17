@@ -27,6 +27,8 @@ export const handlers = [
   }),
   http.get('*/api/runs/:runId/units/:instance/session', ({ params }) =>
     HttpResponse.json({ ...f.session, run_id: String(params.runId), instance: String(params.instance) })),
+  http.get('*/api/runs/:runId/links/:link/brief', ({ params }) =>
+    HttpResponse.json({ link: decodeURIComponent(String(params.link)), call: null, index: null, brief: null })),
   http.post('*/api/runs', () => HttpResponse.json({ run_id: 'r-new' }, { status: 201 })),
   http.post('*/api/runs/:runId/resume', ({ params }) => HttpResponse.json({ run_id: String(params.runId) }, { status: 202 })),
   http.post('*/api/runs/:runId/answer', () => HttpResponse.json({ ok: true, text: 'answer delivered' })),

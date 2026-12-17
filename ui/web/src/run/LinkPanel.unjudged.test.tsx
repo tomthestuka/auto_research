@@ -20,7 +20,7 @@ const LINK = { id: LINK_ID, holder: 'analyst_lead', number: 2, tool: 'faraday_rm
   ] }
 const BRIEF = { proposed_tool_name: 'faraday_rm_fit', science_context: 'Faraday rotation rotates the angle.',
   expected_behavior: 'Fit the rotation measure.' }
-const routes = (brief: unknown) => [
+const routes = (brief: Record<string, unknown>) => [
   http.get('*/api/runs/r-live/links/:link/activity', () => HttpResponse.json({ link: LINK_ID, entries: [] })),
   http.get('*/api/runs/r-live/links/:link/brief', () => HttpResponse.json(brief)),
 ]

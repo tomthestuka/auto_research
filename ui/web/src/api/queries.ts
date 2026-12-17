@@ -2,7 +2,7 @@
 import { useQueryClient, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useRunView } from '@/store/runView'
-import type { Channel, DesignSchemas, LinkActivity, LinkEntry, Models, RunListItem, Templates, Topology, UnitSession } from '@/types/api'
+import type { Channel, DesignSchemas, LinkActivity, LinkBrief, LinkEntry, Models, RunListItem, Templates, Topology, UnitSession } from '@/types/api'
 import * as api from './client'
 
 export const queryKeys = {
@@ -11,6 +11,8 @@ export const queryKeys = {
   session: (runId: string, instance: string) => ['runs', runId, 'session', instance] as const,
   design: (what: 'schemas' | 'seat-schema' | 'templates' | 'models' | 'channels' | 'default-topology') => ['design', what] as const,
   linkActivity: (runId: string, link: string) => ['runs', runId, 'link', link, 'activity'] as const,
+  linkBrief: (runId: string, link: string, call: string | null, index: number | null) =>
+    ['runs', runId, 'link', link, 'brief', call, index] as const,
   runTopology: (runId: string) => ['runs', runId, 'topology'] as const,
 }
 
@@ -88,6 +90,21 @@ export function useLinkActivity(runId: string, link: string | null): UseQueryRes
     // `key` is `runId` and `link`
   }, [client, runId, link, loaded, lastSeq])
   return query
+}
+
+/** One link's brief, read by the server from its holder's author_chain call row on the ledger (so a compacted
+ *  session does not hide it); idle while no link is chosen. Fetched again when the link's `call` or `brief_index`
+ *  changes, never otherwise: a filed brief does not change. */
+export function useLinkBrief(runId: string, link: string | null): UseQueryResult<LinkBrief> {
+  const filed = useRunView((s) => (link === null ? null : (s.runs[runId]?.links[link] ?? null)))
+  const call = filed?.call ?? null
+  const index = filed?.brief_index ?? null
+  return useQuery({
+    queryKey: queryKeys.linkBrief(runId, link ?? '', call, index),
+    queryFn: () => api.getLinkBrief(runId, link as string),
+    enabled: link !== null,
+    staleTime: Infinity,
+  })
 }
 
 /** `held` with `more` in it: an entry of the same seq is replaced (a tool use gains its result), the rest appended; in seq order. */

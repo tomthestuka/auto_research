@@ -657,6 +657,62 @@
         "title": "LinkActivity",
         "type": "object"
       },
+      "LinkBrief": {
+        "additionalProperties": false,
+        "description": "A coding link's brief as its holder filed it (`GET /api/runs/{id}/links/{link}/brief`): the item at\n`index` of the `links` of the holder's `author_chain` call `call`, read from that call's `tool_call` row on\nthe ledger, so a compaction of the holder's session does not hide it.",
+        "properties": {
+          "brief": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "That item of the call's `links`, as the holder wrote it; None when no call row of the holder holds it.",
+            "title": "Brief"
+          },
+          "call": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `author_chain` call that filed the brief (`LinkUpdate.call`); None when no filing names the link's group.",
+            "title": "Call"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The brief's index in that call's `links` (`LinkUpdate.brief_index`).",
+            "title": "Index"
+          },
+          "link": {
+            "description": "The link's id, `<group>#<brief_id>`.",
+            "title": "Link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link",
+          "call",
+          "index",
+          "brief"
+        ],
+        "title": "LinkBrief",
+        "type": "object"
+      },
       "LinkEntry": {
         "additionalProperties": false,
         "description": "One thing a link's coder did (row K2 of ui_launch_nav): a text it wrote, or a tool it used with the result\nthe ledger holds for it. `seq` is the ledger sequence of the `coder.text` or `coder.tool_use` line.",
@@ -803,6 +859,19 @@
             ],
             "description": "None until the co-lead judged it (never, for a gate rejection).",
             "title": "Review"
+          },
+          "unjudged": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why a submission still waiting for a verdict (its gate's, or the co-lead's after a gate that passed) will never get one, from the ledger: the `reason` of the `analyst.tool.link_record` line that ended the link uncommitted, `stopped by <by>` from `pipeline.chain.stopped`, the coding program's start failure, or `the review ended without a verdict` once the next submission starts. None for a decided submission (a gate rejection, a co-lead verdict) and for one that may still be judged.",
+            "title": "Unjudged"
           }
         },
         "required": [
@@ -2962,6 +3031,65 @@
           }
         },
         "summary": "Activity"
+      }
+    },
+    "/api/runs/{run_id}/links/{link}/brief": {
+      "get": {
+        "description": "A coding link's brief as its holder filed it, read from the holder's ``author_chain`` call row on the\nledger (``fold.link_brief``), so a compaction of the holder's session does not hide it. ``link`` is the\nlink's id, URL-encoded as for its activity.",
+        "operationId": "brief_api_runs__run_id__links__link__brief_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "link",
+            "required": true,
+            "schema": {
+              "title": "Link",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkBrief"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run, or no such coding link in it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Brief"
       }
     },
     "/api/runs/{run_id}/reports/{version}/{path}": {

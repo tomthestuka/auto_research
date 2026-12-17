@@ -289,14 +289,21 @@ stale).
 `?after=<the last_seq the data stands at>` and merges the entries by seq (a tool use gains its result in place); one
 fetch at a time, none while the whole fetch is in flight, none for an update that leaves `last_seq` alone).
 
+`useLinkBrief(runId, link | null)` (small_defects row 1; `GET /api/runs/{id}/links/{link}/brief`, the id encoded
+whole; key `queryKeys.linkBrief(runId, link, call, index)`, the link's `call` and `brief_index` from the store, so a
+change of either fetches it again and nothing else does; never stale).
+
 **`run/LinkPanel.tsx`** — `LinkPanel({runId, link, running, onOpenUnit})`, the content of the panel slot for `?link=<id>`
 (`RunPage` wraps it in a `FloatingPanel`, region `linkPanelLabel(link)` = "Link <n> <tool>"; an id the run does not
 hold reads "No coding link X in this run yet."). Header: label, status pill, spend, `withHarness(coder, runtime)` and toolkit (the Coder fact names the harness the same way; with no coder, no harness). Tabs: **Brief**
-(`briefOf(holderSession, link)`: the item at `link.brief_index` of the `links` of the holder's `author_chain` call whose
-call id is `link.call` (as the server saw it filed); its science context, expected behaviour and observed issue; when no
-filing names the link or the session holds no such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
+(`useLinkBrief`: the server reads the item at `link.brief_index` of the `links` of the holder's `author_chain` call
+`link.call` from that call's row on the ledger, so a compacted holder session does not hide it; its science context,
+expected behaviour and observed issue; with no brief, "No author_chain call of <holder> names this link." and the
+link line's facts; a failed read, "The brief could not be read: <reason>"), **Coder** (the activity: a `text` entry as markdown, a `tool`
 entry collapsed under the tool's name with input and result inside), **CI** (each submission's gate and failing checks),
-**Review** (each submission's verdict and issues, "Open <co-lead>" opening its own session), **Commit** (the sha, else
+**Review** (each submission's verdict and issues, "Open <co-lead>" opening its own session; a submission without a
+verdict reads "never judged: <unjudged>" in CI and Review when the fold's `LinkSubmission.unjudged` names why, else
+"running" (CI) or "not judged yet" (Review)), **Commit** (the sha, else
 why none). It has no steer box.
 
 **`api/stream.ts`** — `useRunStream(runId | undefined) → Connection`: resets the run's view, connects, applies
@@ -753,7 +760,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
 | `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the unit's box (answers its open question, else steers) and its reply |
 | `withHarness` | common/harness.ts | `text · harness`, the harness dropped when null or empty: the one join of a model or coder string and its harness |
-| `LinkPanel`, `linkPanelLabel`, `briefOf` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
+| `LinkPanel`, `linkPanelLabel` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
 | `Dock`, `DockProps`, `openQuery`, `questionOf`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread (the open entry marked waiting, its Reply), the jump chip, the message box (told to the team) and commands |
@@ -992,3 +999,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-17 — Module announce review F3: the panel's box answers only with words begun for that question; words
   begun with no question open, or placed by a `/steer`, are kept with "<instance> asked a question while you typed"
   and answer on the next Enter. Tests: steer words then a question; a `/steer` into an agent with a question open.
+- 2026-12-17 — Module small_defects row 1: the link panel's Brief tab reads `GET /api/runs/{id}/links/{link}/brief`
+  (`useLinkBrief`, `getLinkBrief`; `briefOf` and the holder-session read removed), so a compacted holder still shows
+  the brief; CI and Review read "never judged: <reason>" for a submission the fold marks `unjudged`. The test
+  server answers the brief route with no brief by default. Types regenerated; `dist/` rebuilt.

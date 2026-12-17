@@ -22,7 +22,7 @@ from starlette.staticfiles import StaticFiles
 from auto_research import run_access
 from auto_research.schemas import ResearchRequest, Topology
 from auto_research.schemas.run_view import Channel, PlainSegment, Problem, RunSummary, SessionEntry
-from ui.server.fold import LINK_OPEN, LINK_REOPEN, RUN_START, link_activity
+from ui.server.fold import AUTHOR_CHAIN, FILING_EVENT, LINK_OPEN, LINK_REOPEN, RUN_START, link_activity, link_brief
 from ui.server.models import (
     CheckBody,
     DesignSchemas,
@@ -30,6 +30,7 @@ from ui.server.models import (
     LaunchBody,
     Launched,
     LinkActivity,
+    LinkBrief,
     Models,
     Problems,
     Refused,
@@ -135,6 +136,23 @@ def activity(run_id: str, link: str, after: int | None = Query(
         return _no_run(run_id)
     rows, _ = run_access.rows_from(run_id, 0, needles=_LINK_NEEDLES)
     found = link_activity(rows, link, after)
+    return found if found is not None else _reason(404, f"no link {link} in run {run_id}")
+
+
+#: The lines ``link_brief`` folds (the links' opens, the holders' filings and their ``author_chain`` calls).
+_BRIEF_NEEDLES = (f'"{LINK_OPEN}"', f'"{FILING_EVENT}"', f'"{AUTHOR_CHAIN}"')
+
+
+@router.get("/runs/{run_id}/links/{link:path}/brief", response_model=LinkBrief, responses={
+    404: {"model": Refused, "description": "No such run, or no such coding link in it."}})
+def brief(run_id: str, link: str) -> Any:
+    """A coding link's brief as its holder filed it, read from the holder's ``author_chain`` call row on the
+    ledger (``fold.link_brief``), so a compaction of the holder's session does not hide it. ``link`` is the
+    link's id, URL-encoded as for its activity."""
+    if not _exists(run_id):
+        return _no_run(run_id)
+    rows, _ = run_access.rows_from(run_id, 0, needles=_BRIEF_NEEDLES)
+    found = link_brief(rows, link)
     return found if found is not None else _reason(404, f"no link {link} in run {run_id}")
 
 
