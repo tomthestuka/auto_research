@@ -22,8 +22,6 @@ from auto_research.run_control import RunControl
 from auto_research.schemas import HumanQuery
 from tests.test_hitl_announce import _context, _kinds
 
-ROW4 = "small_defects row 4: a typed line answers only the question shown when its typing began"
-
 
 def _terminal(run: Callable, monkeypatch) -> tuple:
     """Run ``run(handler, keys, shown)`` (a coroutine function) with the person's keyboard a prompt_toolkit pipe:
@@ -55,7 +53,6 @@ def _questions():
             HumanQuery(message="Q2: which model?", asked_by="reviewer"))
 
 
-@pytest.mark.xfail(strict=True, reason=ROW4)
 def test_a_typed_line_answers_the_question_shown(monkeypatch):
     """One question, one line: the line answers it, from the terminal."""
     async def run(handler, keys, shown):
@@ -71,7 +68,6 @@ def test_a_typed_line_answers_the_question_shown(monkeypatch):
     assert (response.answer, response.source) == ("2-8 keV", "cli")
 
 
-@pytest.mark.xfail(strict=True, reason=ROW4)
 def test_a_question_answered_from_the_browser_before_any_typing_hands_the_terminal_to_the_next(monkeypatch):
     """Nothing typed when the browser answers the shown question: the next question is shown at once and the next
     line answers it; no agent's inbox receives anything."""
@@ -98,7 +94,6 @@ def test_a_question_answered_from_the_browser_before_any_typing_hands_the_termin
     assert all(entries == [] for entries in inboxes.values()), inboxes
 
 
-@pytest.mark.xfail(strict=True, reason=ROW4)
 def test_a_line_whose_typing_began_before_the_browser_answered_reaches_that_asker_as_a_steer(monkeypatch, capsys):
     """The person is typing for Q1 when the browser answers it: the line, once entered, answers no question; it
     reaches Q1's asker as a steer, and the run's reply is printed; only then is Q2 shown, fresh, and the next line
@@ -135,7 +130,6 @@ def test_a_line_whose_typing_began_before_the_browser_answered_reaches_that_aske
     assert "a1" in told and "steer" in told.lower(), told
 
 
-@pytest.mark.xfail(strict=True, reason=ROW4)
 def test_such_a_line_before_the_run_takes_commands_is_refused_with_a_notice(monkeypatch, capsys):
     """The same line before the run attached its commands (the launch ping is asked then): it reaches nobody, the
     terminal says so, and the next question is shown and answered by the next line."""
@@ -161,7 +155,6 @@ def test_such_a_line_before_the_run_takes_commands_is_refused_with_a_notice(monk
     assert "reached nobody" in capsys.readouterr().err
 
 
-@pytest.mark.xfail(strict=True, reason=ROW4)
 def test_a_question_that_times_out_frees_the_terminal_for_the_next(monkeypatch):
     """The response window still bounds a shown question (``response_timeout_s``): it raises ``TimeoutError`` and the
     next question is shown and answered."""

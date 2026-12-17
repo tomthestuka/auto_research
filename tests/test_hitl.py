@@ -4,7 +4,6 @@ No live LLM / network: connectors use fake Twilio/Slack clients, and handlers ar
 """
 
 import asyncio
-import builtins
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -98,10 +97,17 @@ def test_providers_declare_no_human_tool(tmp_path):
 
 
 def test_cli_stdin_handler_reads_input(monkeypatch):
-    monkeypatch.setattr(builtins, "input", lambda *a, **k: "  use IXPE-first load order  ")
-    monkeypatch.setattr("auto_research.hitl.cli._line_read", None)  # no read another test left waiting
-    resp = asyncio.run(cli_stdin_handler(_query()))
-    assert resp.answer == "use IXPE-first load order"
+    """The channel table's terminal handler reads the line typed at its prompt, stripped (small_defects row 4:
+    the person's keys through prompt_toolkit's pipe, ``tests.test_hitl_terminal._terminal``)."""
+    from tests.test_hitl_terminal import _terminal, _until
+
+    async def run(_handler, keys, shown):
+        task = asyncio.create_task(cli_stdin_handler(_query()))
+        await _until(lambda: shown, "the question shown")
+        keys("  use IXPE-first load order  \r")
+        return await asyncio.wait_for(task, 5)
+
+    assert _terminal(run, monkeypatch).answer == "use IXPE-first load order"
 
 
 def test_slack_rotation_log_downgrade_filter():
@@ -139,36 +145,25 @@ def test_channels_default_to_shared_response_timeout(monkeypatch):
 
 
 def test_cli_stdin_handler_times_out(monkeypatch):
-    """A prompt nobody answers times out — and leaves nothing that can hold the process open.
+    """A prompt nobody answers times out and leaves nothing that can hold the process open.
 
-    The stimulus is a genuinely blocked `input()`, not a stubbed coroutine: the defect this
-    guards was never in the timeout (which always fired) but in what survived it. A reader on the
-    default executor is non-daemon and is joined at interpreter exit with no timeout
-    (bpo-39812), so the run ended and the process did not (measured 2026-09-12).
-    """
-    import builtins
+    The defect this guards was never in the timeout (which always fired) but in what survived it: a blocking
+    ``input()`` on a non-daemon reader thread, joined at interpreter exit with no timeout (bpo-39812; measured
+    2026-09-12). Small_defects row 4: the prompt runs on the event loop (prompt_toolkit), so no thread is
+    started at all."""
     import threading
 
+    from tests.test_hitl_terminal import _terminal
+
     monkeypatch.setattr("auto_research.hitl.cli.response_timeout_s", lambda: 0.05)
-    release = threading.Event()
-    monkeypatch.setattr(builtins, "input", lambda *a, **k: (release.wait(30), "late")[1])
+    before = set(threading.enumerate())
 
-    before = {t.ident for t in threading.enumerate() if t.name == "hitl-stdin"}
-    with pytest.raises(asyncio.TimeoutError):
-        asyncio.run(cli_stdin_handler(_query()))
+    async def run(_handler, _keys, _shown):
+        with pytest.raises(TimeoutError):
+            await cli_stdin_handler(_query())
+        return set(threading.enumerate()) - before
 
-    stranded = [t for t in threading.enumerate() if t.name == "hitl-stdin" and t.ident not in before]
-    assert stranded, "the read did not run on its own named thread"
-    assert all(t.daemon for t in stranded), (
-        "the stdin read is on a non-daemon thread; an unanswered prompt would hang the process at "
-        "exit even though the timeout returned on time"
-    )
-    # A human typing after the timeout must land on a no-op, not an InvalidStateError on the
-    # future `wait_for` already cancelled.
-    release.set()
-    for thread in stranded:
-        thread.join(timeout=5.0)
-        assert not thread.is_alive()
+    assert _terminal(run, monkeypatch) == set()
 
 
 # ── resolve_handler auto-detect ──────────────────────────────────────────────
@@ -887,37 +882,25 @@ def test_a_telegram_start_that_fails_in_initialize_closes_the_bots_clients():
 
 
 def test_a_terminal_answer_after_a_ui_answer_reaches_the_next_question(monkeypatch):
-    """Row H review, finding 3: the UI answering a question leaves the terminal's read waiting; the next
-    question takes that read's line, so the person's next terminal answer is not lost to it."""
-    import queue
+    """Row H review, finding 3, as small_defects row 4 rules it: the UI answering a question nothing was typed
+    for ends the terminal's prompt; the next question gets a prompt of its own, and the person's next line
+    answers it (the line is not lost)."""
+    from tests.test_hitl_terminal import _terminal, _until
 
-    import auto_research.hitl.cli as cli_mod
+    monkeypatch.setattr("auto_research.hitl.cli.response_timeout_s", lambda: 5)
 
-    lines: queue.Queue = queue.Queue()
-    monkeypatch.setattr("builtins.input", lambda: lines.get(timeout=20))
-    monkeypatch.setattr(cli_mod, "_line_read", None)
-    monkeypatch.setattr(cli_mod, "response_timeout_s", lambda: 5)
-    edge = HumanEdge(cli_stdin_handler)
-
-    async def opened(query):
-        for _ in range(200):
-            if query.id in edge.open_ids():
-                return
-            await asyncio.sleep(0.01)
-        raise AssertionError("never opened")
-
-    async def go():
+    async def run(_handler, keys, shown):
+        edge = HumanEdge(cli_stdin_handler)
         first = HumanQuery(kind="clarify_science", message="which band?", asked_by="analyst_a")
         waiting = asyncio.create_task(edge(first))
-        await opened(first)
+        await _until(lambda: shown == [first.message], "the first question shown")
         assert edge.answer(first.id, "2-8 keV")[0]
         assert (await waiting).source == "ui"
         second = HumanQuery(kind="clarify_science", message="which model?", asked_by="analyst_a")
         waiting = asyncio.create_task(edge(second))
-        await opened(second)
-        await asyncio.sleep(0.05)
-        lines.put("an absorbed power law")
+        await _until(lambda: shown == [first.message, second.message], "the second question shown")
+        keys("an absorbed power law\r")
         return await asyncio.wait_for(waiting, 10)
 
-    response = asyncio.run(go())
+    response = _terminal(run, monkeypatch)
     assert (response.answer, response.source) == ("an absorbed power law", "cli")

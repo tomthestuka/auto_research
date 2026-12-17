@@ -259,7 +259,7 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
 - `resolve_handler(human_handler, human_channel) -> HumanHandler | None` — the CLI-vs-library
   decision; explicit handler/channel override the `isatty` auto-detect.
 - `build_human_handler(name, **cfg) -> HumanHandler | None` — a name of `CHANNELS` (its class built with
-  `cfg`, the terminal's function as it is; `ui`: a `HumanEdge` with no channel);
+  `cfg`, the terminal's handler `cli_stdin_handler` as it is; `ui`: a `HumanEdge` with no channel);
   raises `ValueError` on an unknown name and a clear `RuntimeError` when a selected
   connector's env keys are missing.
 - `make_human_channel_check(handler, *, timeout_s=None) -> Callable[[], Awaitable[None]]` —
@@ -289,22 +289,27 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   ping with the stop text, which passes the check (one edge reused across `run_research` calls only); an
   answer the channel gives at the window's last instant is followed by `channel.reply.timeout` and a refused
   launch.
-- `cli_stdin_handler(query) -> HumanResponse` — attended-terminal handler: renders the query's
-  Markdown `message` to stderr with `rich` (a titled rule + `rich.markdown.Markdown`; degrades to
-  plain text on a non-tty), then reads stdin off-thread. **One question at a time** (main's ruling
-  2026-12-17): the questions open at once wait for the terminal's turn (`_turn()`, an `asyncio.Lock` per
-  event loop, made lazily in the running loop, first come first served), then each is shown and a line
-  answers only the question shown; a question that ends (answered, timed out, or answered from the UI: the
-  edge cancels the terminal's call) frees the terminal for the next. Each waits at most
-  `response_timeout_s()` from when it is shown, then raises `TimeoutError` — an attended terminal no longer
-  hangs the run forever. Residual: a line typed for a question just answered from the UI answers the next
-  one shown (the read it left waiting serves that question).
-  The read runs on a **daemon thread** (`_read_stdin_line`), not on `asyncio.to_thread`'s default
-  executor: nothing can interrupt a thread parked in a read on stdin, and the executor's workers
-  are non-daemon and joined at interpreter exit with no timeout (bpo-39812), so a timed-out prompt
-  used to return on schedule and still wedge the **process**. A daemon thread is abandoned
-  instead, and an answer typed after the timeout settles a no-op rather than raising on the
-  cancelled future.
+- `cli.TerminalHandler` — the attended terminal's handler, `await handler(query) -> HumanResponse` (source
+  `cli`), and `attach_commands(ctx)` (the run's command context); `cli_stdin_handler = TerminalHandler()` is the
+  channel table's entry. It renders the query's Markdown `message` to stderr with `rich` (`cli._render`: a titled
+  rule + `rich.markdown.Markdown`; degrades to plain text on a non-tty), then reads the answer through
+  prompt_toolkit's prompt (`PromptSession.prompt_async`, input from the current app session, output on stderr
+  beside the question, so a redirected stdout stays the run's) on the run's event loop. **One question at a
+  time** (main's ruling 2026-12-17): the questions open at once wait for the terminal's turn (`_turn()`, an
+  `asyncio.Lock` per event loop, made lazily in the running loop, first come first served), then each is shown
+  and the line entered answers it. Each waits at most `response_timeout_s()` from when it is shown, then raises
+  `TimeoutError`. **A typed line answers only the question shown when its typing began** (user ruling
+  2026-12-17): when the shown question closes (answered from the UI: the edge cancels the terminal's call; or
+  timed out) with the prompt's buffer empty, the prompt ends and the next question is shown at once; with
+  typing begun, the prompt stays, and the line, once entered, answers no question: it goes to the closed
+  question's asker as a steer (`hitl.commands.steer_command(ctx, asker, text, source="cli")`, as a Telegram
+  reply-to a closed question), the run's reply printed to stderr; before the run attached its commands it is
+  refused with a notice ("That line reached nobody: …"); only then is the next question shown. A failed
+  pass-on is logged. The prompt runs with `handle_sigint=False` and `set_exception_handler=False`, so the
+  run's own SIGINT handler and loop exception handler stay installed, and binds Ctrl-C (a keystroke in the
+  prompt's raw mode) to raising SIGINT, so it interrupts the run as at the terminal otherwise. No thread reads
+  the terminal: a prompt nobody answers holds nothing at the process's exit (the bpo-39812 daemon-thread
+  reader retired), and a cancelled prompt restores the terminal's mode.
 - `SlackHandler(*, app=None, socket_handler=None, channel=None, timeout_s=None)` — Socket
   Mode; posts to `SLACK_HUMAN_CHANNEL`, awaits a threaded reply via a Future resolved by
   `on_message`. The query's Markdown `message` is rendered as one or more `markdown` blocks
@@ -407,7 +412,7 @@ protocol, §7).
   `auto_research.schemas`.
 - External: `starlette` and `uvicorn` (the run's UI socket, `ui.py`; `httpx` its client in tests and the UI
   server), pinned in `environment.yml`.
-- External: `rich` (CLI Markdown rendering — a hard dep, in `environment.yml`). Optional, lazy:
+- External: `rich` (CLI Markdown rendering) and `prompt_toolkit` (the terminal's line reader) — hard deps, in `environment.yml`. Optional, lazy:
   `python-telegram-bot` (Telegram — the recommended channel), `slack_bolt` (Slack), `twilio`
   (WhatsApp — deprecated).
 
@@ -431,8 +436,6 @@ protocol, §7).
   `notify`); `bind(*, monitor=None, run_control=None)` (`run_research` gives each once it exists);
   `channel_name` (the channel's class name, as `run.start` recorded it before row H, `ui` for none);
   `inner`. `answer` and `open_ids` run on the run's event loop. `UI = "ui"`.
-- `cli._stdin_read()` — the one terminal read in flight, shared by every question: a read a timed-out or
-  UI-answered question left waiting serves the next question (a line typed while none waits is dropped).
 - `ping_timeout_s()` — preflight ping timeout from `orchestration.yaml`.
 - `response_timeout_s()` — the shared mid-run human-response window from `orchestration.yaml`
   (`human_response_timeout_s`, default 3600s/1h); every channel (CLI/Slack/WhatsApp) waits at
@@ -440,9 +443,8 @@ protocol, §7).
   (the default cache is ~5min — far too short to govern a human deadline, and overshooting it
   only costs one cheap cold prefix re-prefill on resume).
 - `make_human_channel_check(handler, *, timeout_s=None)` — preflight ping check factory.
-- `cli_stdin_handler(query)` — attended-terminal handler, one question at a time (`cli._turn()`).
-- `_read_stdin_line() -> str` — one line of stdin, read on a daemon thread so an
-  unanswered prompt cannot hold the process open past the timeout.
+- `cli.TerminalHandler`, `cli_stdin_handler` — the attended terminal (contracts above): one question at a
+  time (`cli._turn()`), read by prompt_toolkit's prompt, a line typed for a closed question a steer to its asker.
 - `SlackHandler` / `TelegramHandler` / `WhatsAppHandler` — connector classes (see contracts above).
 - `resolve_attachments(lookup, handles) -> (list[HumanAttachment], list[str])` — resolve handles in
   the sender's `ScopedLookup`; the second list is one model-readable sentence per handle not attached
@@ -567,3 +569,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-17 — Module announce review: each put re-reads a parent's stop, the reply line's `to` naming only the units put; on Telegram a plain message before the run takes messages, with a question open, is told to reply to it; a failed announcement task is logged; an edit to an announced message gets a notice; docstrings say reply-to only.
 - 2026-12-17 — Module announce (main's ruling (d)): the terminal shows and answers one question at a time, in the order asked, each window from when it is shown; a UI answer frees it for the next (residual: a line typed for the question just answered from the UI answers the next one).
 - 2026-12-17 — Module announce (main's ruling (b)): a Telegram reply-to a closed question (answered, from the UI, or timed out) reaches its asker as a steer through `steer_command`, a refusal posted as is; `_closed` maps each closed question's message ids to its asker; `_announce` became `_pass_on`.
+- 2026-12-17 — Module small_defects row 4 (user ruling; main's option 1): a typed line answers only the question shown when its typing began. The terminal reads through prompt_toolkit's cancellable prompt (`cli.TerminalHandler`; `cli_stdin_handler` its instance); a question closed with nothing typed ends the prompt, one closed while typing goes on until Enter and its line reaches the closed question's asker as a steer (`steer_command`, source `cli`; refused "reached nobody" before the run takes commands), then the next question is shown. The shared `input()` read on a daemon thread (`_stdin_read`, `_read_stdin_line`) and the residual are gone; `prompt_toolkit` declared in `environment.yml`.

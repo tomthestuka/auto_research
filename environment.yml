@@ -39,6 +39,7 @@ dependencies:
   - slack-bolt>=1.18
   - python-telegram-bot>=22
   - rich >= 15.0.0
+  - prompt-toolkit>=3.0.53   # the attended terminal's line reader (hitl/cli.py)
   - questionary>=2.0   # interactive install.sh prompts (arrow-menus/path entry); lazy-imported
   # data stores (store/, step 0b): the S3 gateway + its IAM, the catalog server, their clients
   - versitygw=1.11.0     # pinned: the gateway's behaviour is part of the store contract (probes 2026-11-10)
