@@ -698,8 +698,7 @@ def test_a_stop_interrupts_the_coders_turn_in_flight_and_starts_no_other(runtime
 
 
 @pytest.mark.parametrize("runtime", [
-    pytest.param("claude-agent-sdk", marks=pytest.mark.xfail(
-        strict=True, reason="row H1: the interrupt reads the turn after a queued drive wake-up")),
+    "claude-agent-sdk",
     "openai-codex",  # a guard: the fake Codex turn's reads are threads, so this window does not open on it
 ])
 def test_a_stop_landing_while_the_coders_reply_wakes_the_drive_still_interrupts_its_turn(
