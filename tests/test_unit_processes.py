@@ -169,6 +169,39 @@ def _children() -> set[int]:
     return {p.pid for p in psutil.Process().children(recursive=True)}
 
 
+#: How long a process a teardown ended may take to leave the process table. A jail is two bwraps: the
+#: teardown waits for the outer, which can be gone while the inner (pid 1 of the jail's namespace, and
+#: after a kill its command too) is still in its kernel exit, reparented, its command line already gone.
+#: Measured gone 0.2 to 54 ms after the teardown under load (2026-12-17, two other pytests at -n 2
+#: beside it; 7 of 30 runs caught one); a process nothing ended never leaves within the test, so the
+#: bound only decides how long a failure takes.
+_EXIT_GRACE_S = 5.0
+
+
+def _outliving(pids: set[int]) -> dict[int, str]:
+    """Each of ``pids`` still running (a zombie has ended) once ``_EXIT_GRACE_S`` has passed, with its
+    status; returns as soon as none is."""
+    import time
+
+    import psutil
+
+    def running() -> dict[int, str]:
+        out = {}
+        for pid in pids:
+            try:
+                status = psutil.Process(pid).status()
+            except psutil.NoSuchProcess:
+                continue
+            if status != psutil.STATUS_ZOMBIE:
+                out[pid] = status
+        return out
+
+    deadline = time.monotonic() + _EXIT_GRACE_S
+    while (alive := running()) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return alive
+
+
 @pytest.mark.slow
 def test_a_cancelled_teardown_still_ends_every_shell_and_opener_and_removes_every_tmp(host, tmp_path):
     """A stop's bounded step (or an outer cancel) that cuts ``UnitProcesses.shutdown`` short still
@@ -197,9 +230,7 @@ def test_a_cancelled_teardown_still_ends_every_shell_and_opener_and_removes_ever
         return started
 
     started = asyncio.run(go())
-    import psutil
-
-    alive = [pid for pid in started if psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE]
+    alive = _outliving(started)
     assert not alive, f"processes outlived the cancelled teardown: {alive}"
     assert not any(w.opener.is_alive for w in workers)
     assert not any(tmp.exists() for tmp in tmps), "a unit's /tmp outlived the cancelled teardown"
