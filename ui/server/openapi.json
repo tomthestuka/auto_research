@@ -898,6 +898,19 @@
             "title": "Number",
             "type": "integer"
           },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The coder's harness (the pipeline it runs on): the `runtime` of the link's latest `coder.session_start`; None: not recorded (never inferred).",
+            "title": "Runtime"
+          },
           "status": {
             "enum": [
               "coding",
@@ -2086,7 +2099,7 @@
               }
             ],
             "default": null,
-            "description": "The agent runtime its latest `session.open` or turn start recorded; None: not recorded (never inferred).",
+            "description": "The agent runtime (its harness) its latest `session.open`, turn start or `unit.spawn` recorded; None: not recorded (never inferred).",
             "title": "Runtime"
           },
           "since": {

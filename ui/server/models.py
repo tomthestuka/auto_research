@@ -60,8 +60,9 @@ class UnitUpdate(_Model):
     model_id: str | None = Field(default=None, description="The model id its latest turn start named "
                                                            "(`unit.turn.start`), else its latest booked call's; "
                                                            "None before either.")
-    runtime: str | None = Field(default=None, description="The agent runtime its latest `session.open` or turn "
-                                                          "start recorded; None: not recorded (never inferred).")
+    runtime: str | None = Field(default=None, description="The agent runtime (its harness) its latest "
+                                                          "`session.open`, turn start or `unit.spawn` recorded; "
+                                                          "None: not recorded (never inferred).")
     status: UnitStatus
     cost_usd: float = Field(description="The spend booked to its turns (`cost.call` by instance).")
     stopped_by: str | None = Field(default=None, description="The parent whose stop ended it; None otherwise.")
@@ -137,6 +138,9 @@ class LinkUpdate(_Model):
     tool: str | None = Field(description="The tool its brief names (`coder.session_start`).")
     toolkit: str | None = Field(description="The toolkit it authors into.")
     coder: str | None = Field(description="The model member of its coder (`pipeline.link.open`).")
+    runtime: str | None = Field(default=None, description="The coder's harness (the pipeline it runs on): the "
+                                                          "`runtime` of the link's latest `coder.session_start`; "
+                                                          "None: not recorded (never inferred).")
     colead: str = Field(description="The instance of its co-lead unit (`UnitUpdate.instance`; the unit itself "
                                     "opens with the link).")
     call: str | None = Field(default=None, description="The holder's `author_chain` call that filed the link's brief "
