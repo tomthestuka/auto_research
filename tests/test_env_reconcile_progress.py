@@ -16,6 +16,11 @@ from tests.doubles import WholeEventMonitor as _Ledger
 
 
 def test_a_long_build_records_its_start_and_a_heartbeat_until_it_ends(tmp_path, monkeypatch):
+    """The build's window (`env.build.start` to `env.build`) is the unit judged: every heartbeat in it
+    names the environment building, the last names ar-built, none follows the result. The thread reaches
+    `on_start` only after the reconcile's checks (validate, definitions, build records, human
+    environments), which can outlast one interval; a heartbeat before the start names no environment
+    (`env: None`, production's answer when nothing has started), so how many come first is not judged."""
     from tests.test_env_build import _fake_conda
 
     from auto_research.graph import runtime
@@ -39,13 +44,16 @@ def test_a_long_build_records_its_start_and_a_heartbeat_until_it_ends(tmp_path, 
     [start] = mon.of("env.build.start")
     assert start["data"] == {"env": "built", "cause": "missing"}
     assert start["summary"] == "Building ar-built (missing)" and start["level"] == 2
-    beats = mon.of("env.build.progress")
-    assert len(beats) >= 2, "the ledger hears from a running build at every interval"
-    assert all(b["data"]["env"] == "built" for b in beats)
-    assert "ar-built" in beats[-1]["summary"]
-    # In order: the start, the heartbeats while it ran, then the build's own result.
-    assert names.index("env.build.start") < names.index("env.build.progress") < names.index("env.build")
-    assert not [n for n in names[names.index("env.build"):] if n == "env.build.progress"]
+    first, last = names.index("env.build.start"), names.index("env.build")
+    before, within, after = (
+        [e for e in mon.events[lo:hi] if e["event"] == "env.build.progress"]
+        for lo, hi in ((0, first), (first, last), (last, len(names)))
+    )
+    assert len(within) >= 2, "the ledger hears from a running build at every interval"
+    assert all(b["data"]["env"] == "built" for b in within)
+    assert "ar-built" in within[-1]["summary"]
+    assert not after, "no heartbeat follows the build's result"
+    assert all(b["data"]["env"] is None for b in before), "before the start no environment is named"
 
 
 def test_a_quick_reconcile_records_no_heartbeat(tmp_path, monkeypatch):
