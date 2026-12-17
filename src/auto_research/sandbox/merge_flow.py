@@ -28,16 +28,17 @@ import asyncio
 import difflib
 import inspect
 import json
+import logging
 import os
 import subprocess
 import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, NoReturn
 
 
 from auto_research.config_paths import load_yaml, orchestration_yaml
@@ -1655,6 +1656,33 @@ def _review_feedback_message(review: ToolReviewVerdict) -> str:
 # ----------------------------------------------------------------------------
 
 
+class _SessionEnvTools:
+    """The attempt's candidate environments (``CandidateEnvs``) as the coder's escalation tools reach
+    them: each tool answers ``guard.stop.NOT_RUN`` once its session halted (the run is stopping), and
+    runs as the candidates run it otherwise; every other attribute is the candidates' own."""
+
+    def __init__(self, envs: Any, session: Callable[[], Any]) -> None:
+        self._envs, self._session = envs, session
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._envs, name)
+
+    def _halted(self, tool: str) -> str | None:
+        from auto_research.guard.stop import NOT_RUN
+
+        session = self._session()
+        return NOT_RUN.format(name=tool) if session is not None and session._halted else None
+
+    async def solve(self, env_id: str, specs: list[str]) -> str:
+        return self._halted("env_solve") or await self._envs.solve(env_id, specs)
+
+    async def pin(self, env_id: str, requirements: list[str]) -> str:
+        return self._halted("env_pin_wheels") or await self._envs.pin(env_id, requirements)
+
+    async def activate(self, env_id: str | None) -> str:
+        return self._halted("cand_env_activate") or await self._envs.activate(env_id)
+
+
 class AuthoringSession:
     """A live tool-authoring session over one ``ToolSpec``: a connected Sonnet (Claude-SDK)
     coder on a toolkit branch, plus the deterministic gate and provider-decorrelated co-lead
@@ -1684,6 +1712,7 @@ class AuthoringSession:
     link = ""
     link_branch: str | None = None
     _ci_closed = False  # the coder's CI runs (run_ci), as __init__ sets them
+    _halted = False  # the run's stop reached this session (:meth:`halt`)
     _ci_running = 0
     _coder_seen: tuple[str, str] | None = None
     #: The restored submission's state entry, when a prior attempt's work was put back (``__init__``).
@@ -1877,6 +1906,8 @@ class AuthoringSession:
         (``start``; ``reopen`` with :attr:`restored_note` when a submission was restored); later
         turns ``send``. A program that cannot be brought up raises :class:`PipelineStartFailed`,
         recorded once (``coder.start_failed``), and every later turn raises it again."""
+        if self._halted:  # a turn after the run's stop: its caller ends as a stop ends it
+            raise asyncio.CancelledError("the run is stopping")
         if self.start_failed is not None:
             self.start_failed_undelivered += (message,)
             raise PipelineStartFailed(self.start_failed)
@@ -2051,8 +2082,10 @@ class AuthoringSession:
         next boundary, and redirecting a running turn is a separate, explicit act.
 
         Returns ``"started"`` | ``"queued"`` | ``"steered"`` | ``"answered"`` — what the tool
-        reports back.
+        reports back — or ``"not_run"`` once the session halted (:meth:`halt`): nothing is said.
         """
+        if self._halted:
+            return "not_run"
         if self.drive_status == "working":
             if mid_turn or self._question_open:
                 answered = self._question_open
@@ -2091,6 +2124,8 @@ class AuthoringSession:
         conversations on one warm session, which no harness defines. The caller is told rather
         than silently queued — :meth:`send` is the path that queues.
         """
+        if self._halted:  # the run is stopping (:meth:`halt`): no turn starts, nothing is recorded
+            return
         if self._drive_task is not None and not self._drive_task.done():
             raise RuntimeError("the coder is already working on an instruction")
         self._drive_status = "working"
@@ -2293,7 +2328,15 @@ class AuthoringSession:
         backstop: if the coder slipped in a commit (HEAD moved off this attempt's base), undo it
         with ``reset --mixed`` so its work returns to the working tree and the scans see it. The
         gate is domain-blind and mechanical — a lead can only *satisfy* it (via :meth:`drive`),
-        never argue it."""
+        never argue it.
+
+        A halted session (:meth:`halt`, the run's stop) runs no gate, and a gate its halt stops ends
+        with no verdict: either way ``last_gate`` holds a failing report (``reason`` "the run is
+        stopping"), ``gate.stopped`` is recorded, neither ``gate.result`` nor the submission's
+        checkpoint record is written, and the call ends as the stop's cancel ends it (``CancelledError``,
+        :meth:`_gate_stopped`), so the caller answers nothing and charges nothing."""
+        if self._halted:
+            return await self._gate_stopped()
         await _emit(self._monitor, "gate.start", level=5, summary="deterministic gate running")
         # Owner access everywhere and no FIFO/socket/device in the tree before git walks it.
         await asyncio.to_thread(_restore_owner_access, self.worktree)
@@ -2347,12 +2390,18 @@ class AuthoringSession:
                     data={"error": repr(exc)},
                 )
         await self._brief_read("gate")
+        from auto_research.sandbox.gate import CiStopped
+
         try:
             g = await self._run_gate(self.worktree, self.tool_spec)
+        except CiStopped:
+            return await self._gate_stopped()
         except (OSError, ValueError, subprocess.SubprocessError, RecursionError, MemoryError) as exc:
             # An unreadable file or a failed git call is the gate's failure, reported to the lead,
             # never an exception that ends the authoring (§9.3.8).
             g = GateReport(passed=False, reason=f"the CI pipeline could not read the changeset: {type(exc).__name__}: {exc}")
+        if self._halted:  # halted while an injected gate ran: its verdict is not recorded
+            return await self._gate_stopped()
         failed = [f"[{c.layer}] {c.name}" for c in (*g.layer_a, *g.layer_b) if not c.passed]
         await _emit(
             self._monitor, "gate.result", level=4,
@@ -2369,6 +2418,34 @@ class AuthoringSession:
             )
         return g
 
+    async def _gate_stopped(self) -> NoReturn:
+        """The gate a halt stopped, or did not let start (:meth:`run_gate_step`): a failing report on
+        ``last_gate``, no verdict, then the caller's call ends as the stop's cancel ends it: it holds at
+        the run's stop (``guard.stop.StopGate.hold``: the stop's steps end, then the run task's cancel
+        lands) and raises ``CancelledError``, so a submission in flight is neither answered nor charged
+        (§9.7 Resume)."""
+        g = GateReport(passed=False, reason="the CI pipeline was stopped before it finished: the run is stopping")
+        self.last_gate = g
+        await _emit(self._monitor, "gate.stopped", level=4, summary="gate stopped: the run is stopping",
+                    data={"reason": g.reason})
+        await self._stop_gate.hold()
+        raise asyncio.CancelledError("the run is stopping")  # a halt whose control requested no stop
+
+    @contextmanager
+    def _runner(self):
+        """A runner (``env_build.StoppableRunner``) the session's stop reaches: held among its CI runs'
+        runners while the block runs, stopped at once when the session is already halted or closed."""
+        from auto_research.sandbox.env_build import StoppableRunner
+
+        runner = StoppableRunner()
+        self._ci_runners.add(runner)
+        if self._ci_closed:
+            runner.stop()
+        try:
+            yield runner
+        finally:
+            self._ci_runners.discard(runner)
+
     async def run_ci(self) -> str:
         """The coder's ``run_ci`` escalation tool ([F33], [H13]): the CI pipeline's ``tests`` and
         ``regression`` jobs with every check their runs compute (``gate.run_tests_job``, the code a
@@ -2383,9 +2460,12 @@ class AuthoringSession:
         cancelled and by :meth:`aclose`: a queued run then runs nothing, a running one's pytest runs are
         killed and its environment build ends through the gate's own cancel handler. Every run ends
         with a ``coder.ci.result`` row: ``passed``, ``failed``, ``stopped`` or ``error``."""
+        from auto_research.guard.stop import NOT_RUN
         from auto_research.sandbox import gate
         from auto_research.sandbox.env_build import StoppableRunner
 
+        if self._halted:  # the run is stopping (:meth:`halt`): nothing starts, nothing is recorded
+            return NOT_RUN.format(name="run_ci")
         spec = self.tool_spec
         runner = StoppableRunner()
         self._ci_runners.add(runner)
@@ -2409,6 +2489,9 @@ class AuthoringSession:
         run, outcome, error = None, "error", ""
         try:
             await self._brief_read("coder_ci")
+            if self._halted:  # halted while the brief was read: nothing starts, nothing is recorded
+                outcome = "not_run"
+                return NOT_RUN.format(name="run_ci")
             await _emit(self._monitor, "coder.ci.start", level=5, summary="coder runs the CI pipeline's tests")
             run = await asyncio.to_thread(_locked)
             outcome = "stopped" if run is None else "passed" if run.passed else "failed"
@@ -2422,18 +2505,60 @@ class AuthoringSession:
             error = f"{type(exc).__name__}: {str(exc)[-800:]}"
         finally:
             self._ci_runners.discard(runner)
-            await _emit(
-                self._monitor, "coder.ci.result", level=5, summary=f"coder's CI tests run {outcome}",
-                data={"outcome": outcome, "passed": outcome == "passed", "error": error,
-                      "jobs": {j.name: j.status for j in run.jobs} if run is not None else {},
-                      "failing_checks": [c.name for c in run.checks if not c.passed] if run is not None else []},
-            )
+            if outcome != "not_run":
+                await _emit(
+                    self._monitor, "coder.ci.result", level=5, summary=f"coder's CI tests run {outcome}",
+                    data={"outcome": outcome, "passed": outcome == "passed", "error": error,
+                          "jobs": {j.name: j.status for j in run.jobs} if run is not None else {},
+                          "failing_checks": [c.name for c in run.checks if not c.passed] if run is not None else []},
+                )
         if outcome == "stopped":
             return "The CI pipeline's test runs stopped before they finished: the session is closing."
         if outcome == "error":
             return (f"The CI pipeline's test runs could not finish: {error}. Message the lead with this text. "
                     + _NO_FABRICATION_LINE)
         return ci_run_text(run)
+
+    def halt(self, control: Any) -> None:
+        """The run's stop reached this session (``RunControl.request_stop``, ``fail``; ``control`` the
+        run's ``RunControl``, whose stop a gate the halt ends holds at, :meth:`_gate_stopped`): from now
+        on the coder starts nothing. Synchronous, idempotent and never raising, so the stop calls it before its
+        first await. Every CI run of the coder's is stopped (one under way ends "stopped", its pytest
+        killed; a queued one runs nothing), its candidate-environment tools are closed (a solve or
+        build under way is killed), and from then on ``run_ci`` and the environment tools answer
+        ``guard.stop.NOT_RUN`` and record no ``coder.ci.start``. The coder's program is interrupted
+        (``CodingPipeline.interrupt``, scheduled, never awaited: its turn in flight ends, so it makes no
+        further model request), then its drive is cancelled. The disconnect, the tree's reset and the
+        patch stay with :meth:`aclose`, in the run's teardown."""
+        if self._halted:
+            return
+        self._halted = True
+        try:
+            from auto_research.guard.stop import StopGate
+
+            self._stop_gate = StopGate(control)
+            self._ci_closed = True
+            for runner in list(getattr(self, "_ci_runners", ())):
+                runner.stop()
+            if getattr(self, "_env_tools", None) is not None:
+                self._env_tools.close()
+            # The interrupt's task is made before the drive's cancel is sent: its first step (reading
+            # the turn in flight) runs before the drive's cancel ends that turn on our side.
+            self._interrupting = asyncio.get_running_loop().create_task(self._interrupt_coder())
+            task = getattr(self, "_drive_task", None)
+            if task is not None and not task.done():
+                task.cancel()
+        except Exception:  # noqa: BLE001 — a stop is not defeated by what it stops; told, never raised
+            logging.getLogger(__name__).exception("halting the coding session %s failed", self.link)
+
+    async def _interrupt_coder(self) -> None:
+        """:meth:`halt`'s interrupt of the coder's program; a failure is recorded, never raised."""
+        try:
+            await self._backend.interrupt()
+        except Exception as exc:  # noqa: BLE001 — the teardown's disconnect still ends the program
+            await _emit(self._monitor, "coder.interrupt.error", level=4,
+                        summary=f"coder interrupt failed: {type(exc).__name__}: {exc}",
+                        data={"error": repr(exc)})
 
     async def _stop_ci(self, wait_s: float = 60.0) -> None:
         """Stop every coder CI run (queued ones run nothing) and wait, up to ``wait_s``, for the one
@@ -2707,6 +2832,12 @@ class AuthoringSession:
             return
         self._closing = True
         try:
+            # A halt's interrupt still under way ends before the program goes: the disconnect below
+            # ends its turn anyway, so the close cancels it rather than wait on it.
+            interrupting = getattr(self, "_interrupting", None)
+            if interrupting is not None:
+                interrupting.cancel()
+                await asyncio.wait({interrupting})
             if getattr(self, "_disconnect_pending", False):
                 await self._backend.stop()
                 self._disconnect_pending = False
@@ -2939,7 +3070,11 @@ def build_authoring_session(
     if run_gate is None:
         from auto_research.sandbox.gate import run_gate as _real_gate
 
-        run_gate = partial(_real_gate, target=target)
+        async def run_gate(worktree: Path, spec: ToolSpec) -> GateReport:
+            # The default gate stops with its session's halt: its test runs go through a runner the
+            # session holds (``AuthoringSession._runner``); an injected gate keeps its two arguments.
+            with session_slot[0]._runner() as runner:
+                return await _real_gate(worktree, spec, target=target, runner=runner)
     if run_review is None:
         from auto_research.sandbox.review import make_review_hook
 
@@ -3034,8 +3169,11 @@ def build_authoring_session(
     # dirty the tree the gate scans, so that session has no environment tools (as `_author_private_at`).
     cand_root = link_dir / "envs_cand"
     inside = [root.resolve() for root in (toolkit_root, worktree)]
-    env_tools = None if any(cand_root.resolve().is_relative_to(root) for root in inside) else \
-        CandidateEnvs(worktree, CandidateEnvs.attempt_dir(cand_root, tool_spec.proposed_tool_name))
+    # Handed to the backend and kept by the session as one object: its tools answer "not run" once the
+    # session halted (`_SessionEnvTools`).
+    env_tools = None if any(cand_root.resolve().is_relative_to(root) for root in inside) else _SessionEnvTools(
+        CandidateEnvs(worktree, CandidateEnvs.attempt_dir(cand_root, tool_spec.proposed_tool_name)),
+        lambda: session_slot[0])
 
     async def ci_run() -> str:  # the coder's `run_ci`, on the session built below
         return await session_slot[0].run_ci()

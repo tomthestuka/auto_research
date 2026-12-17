@@ -111,6 +111,11 @@ def jail_label(worktree: Path) -> str:
 resolve_vendor_key = resolve_key
 
 
+#: What Codex's app-server answers a ``turn/interrupt`` of a turn no longer running (its binary's strings,
+#: codex_cli_bin 0.171; the protocol documentation names none).
+_TURN_ALREADY_ENDED = ("no active turn", "turn not found")
+
+
 class CodexBackend(CodingPipeline):
     """The Codex instance of :class:`~auto_research.sandbox.coder.backend.CodingPipeline`, over one
     Codex thread."""
@@ -532,6 +537,27 @@ class CodexBackend(CodingPipeline):
             if not cancelled:
                 await asyncio.to_thread(self._client.unregister_turn_notifications, turn_id)
         return "\n".join(texts)
+
+    async def interrupt(self) -> None:
+        """The app-server's ``turn/interrupt`` of the turn in flight (``openai_codex`` 0.171
+        ``Client.turn_interrupt(thread_id, turn_id)``; its turn handle's ``interrupt``: "Request
+        interruption of this active turn", ``openai_codex/api.py``): Codex ends the turn and makes no
+        further model request in it. Nothing when no turn is in flight; read before the first await,
+        so a cancel of the drive arriving next cannot clear it first."""
+        import asyncio
+
+        from openai_codex.errors import JsonRpcError
+
+        client, thread_id, turn_id = self._client, self._thread_id, self._turn_id
+        if client is None or thread_id is None or turn_id is None:
+            return
+        try:
+            await asyncio.to_thread(client.turn_interrupt, thread_id, turn_id)
+        except JsonRpcError as exc:
+            # The turn ended before the request reached it: done. The docs name no error for it; these
+            # are the app-server's own words (codex_cli_bin 0.171's binary), our choice to match.
+            if not any(words in exc.message for words in _TURN_ALREADY_ENDED):
+                raise
 
     async def steer(self, message: str) -> bool:
         """Append one message to the turn already running; False when there is none.

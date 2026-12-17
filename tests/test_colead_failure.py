@@ -235,3 +235,37 @@ def test_a_review_set_up_fault_is_raised_as_what_it_is(tmp_path, monkeypatch, fa
     assert isinstance(cause, ReviewSetupError) and label in str(cause)
     assert "changeset" not in str(cause)
 
+
+
+def test_the_refunds_a_coding_link_grants_are_settings(tmp_path):
+    """Row CS3 (main's ruling 2026-12-16): how many passing co-lead failures, and how many passing CI-pipeline
+    infrastructure failures, a coding link refunds before they count are ``orchestration.yaml`` settings
+    (``tool_author_colead_refunds``, ``tool_author_infra_refunds``), read at the call: set to 1, the first of
+    each is refunded and the second counts, its text naming the setting's number."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.react import _colead_failure, _gate_infrastructure_failure
+    from auto_research.agents.roles import VerdictUnfiled
+    from auto_research.schemas import GateReport
+    from auto_research.schemas.merge import CheckResult
+    from tests.invariants.drivers import open_run
+
+    def cut() -> VerdictUnfiled:
+        return VerdictUnfiled(agent="colead", provider="openai", stop="transient", cause=RuntimeError("cut"))
+
+    gate = GateReport(passed=False, infrastructure="passing", layer_b=[CheckResult(
+        name="infrastructure.ci_store", layer="B", passed=False, detail="the throwaway store did not start")])
+
+    async def go():
+        async with open_run(tmp_path, config={"tool_author_colead_refunds": 1, "tool_author_infra_refunds": 1}):
+            session = SimpleNamespace(colead_refunds=0, infra_refunds=0, submits_used=2)
+            reviews = [_colead_failure(cut(), "submit_for_review", chain=object(), session=session) for _ in range(2)]
+            gates = [_gate_infrastructure_failure(gate, session) for _ in range(2)]
+            return reviews, gates, session
+
+    (first, second), (infra_first, infra_second), session = asyncio.run(go())
+    assert first[1] is True and "not counted against your budget" in first[0].text, first[0].text
+    assert second[1] is False and "After 1 such failures on this link were not counted" in second[0].text, second
+    assert "not counted against your budget" in infra_first.text, infra_first.text
+    assert "after 1 such failures on this link were not counted" in infra_second.text, infra_second.text
+    assert session.colead_refunds == 1 and session.infra_refunds == 1 and session.submits_used == 1

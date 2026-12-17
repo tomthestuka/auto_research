@@ -705,6 +705,9 @@ class Spawner:
         self.seat_closer: Any = None
         #: The children whose processes did not close cleanly (``spawn.close_error``), read by a stop's checklist.
         self._close_failed: set[str] = set()
+        #: The children whose close outlasted ``child_close_timeout_s`` (``spawn.close_timeout``, recorded once
+        #: each), with the bound; read, with ``_close_failed``, by the run's stop checklist (:meth:`close_problems`).
+        self._close_timed_out: dict[str, float] = {}
 
     def model_choices(self) -> tuple[ModelChoice, ...]:
         """The models a spawn may choose (:func:`model_choices`), read from config once per run (at the
@@ -2581,9 +2584,10 @@ class Spawner:
     async def close(self) -> None:
         """Shut the spawn door, then cancel and await each child leaf to root (``Run.teardown_order``),
         each closing its processes in its own task before its parent's turn and processes end.
-        Idempotent; each child's wait is bounded (``child_close_timeout_s``, a timeout recorded). Every open
-        job is cancelled first (row RC2): a cancelled answer writes no ``job.answer``, so a resume
-        re-issues it."""
+        Idempotent: a child an earlier close already cancelled is awaited again (bounded by
+        ``child_close_timeout_s``) and never cancelled twice, which would cut its processes' close short;
+        a timeout is recorded once per child. Every open job is cancelled first (row RC2): a cancelled
+        answer writes no ``job.answer``, so a resume re-issues it."""
         from auto_research.env import runtime_timeouts
 
         wait = runtime_timeouts().child_close_s  # one child's close: its REPL, shell and session
@@ -2601,16 +2605,33 @@ class Spawner:
             task = child.task if child is not None else None
             if task is None or task.done():
                 continue
-            task.cancel()
+            if not task.cancelling():  # one cancel only: a second lands inside the close under way
+                task.cancel()
             done, _ = await asyncio.wait({task}, timeout=wait)
             if not done:
-                await self._record("spawn.close_timeout", level=2, actor=name,
-                                   summary=f"{name} did not close within {wait:g} s",
-                                   data={"instance": name})
+                if name not in self._close_timed_out:
+                    self._close_timed_out[name] = wait
+                    await self._record("spawn.close_timeout", level=2, actor=name,
+                                       summary=f"{name} did not close within {wait:g} s",
+                                       data={"instance": name})
             elif not task.cancelled() and task.exception() is not None:
+                self._close_failed.add(name)
                 await self._record("spawn.close_error", level=2, actor=name,
                                    summary=f"{name}'s task ended on {task.exception()!r}",
                                    data={"instance": name, "error": repr(task.exception())})
+
+    def close_problems(self) -> list[str]:
+        """The children not closed after the last close (still closing past ``child_close_timeout_s``) or whose
+        close failed (``spawn.close_error``), each as ``"<name>: <why>"`` as a parent's stop words them, for the
+        run's stop checklist; empty when every child closed (a late close stays on the ledger as its
+        ``spawn.close_timeout``)."""
+        def running(name: str) -> bool:
+            task = getattr(self.children.get(name), "task", None)
+            return task is not None and not task.done()
+
+        return [*(f"{name}: still closing after {wait:g} s" for name, wait in self._close_timed_out.items()
+                  if running(name) and name not in self._close_failed),
+                *(f"{name}: spawn.close_error recorded" for name in sorted(self._close_failed))]
 
     def teardown_order(self) -> list[str]:
         """The run's leaf-to-root order (``Run.teardown_order``), for the ``unit.end`` lines."""

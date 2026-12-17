@@ -296,6 +296,124 @@ def test_a_reset_that_failed_quietly_is_reported_as_failed(tmp_path):
     assert checklist.rstrip().endswith("cleanup finished with failures")
 
 
+def test_a_child_whose_close_timed_out_makes_the_child_units_step_a_failure(tmp_path, monkeypatch):
+    """Row ST4: the checklist's "child units closed leaf to root" is ✓ only when every child closed. A child
+    whose close outlasted ``child_close_timeout_s`` (its ``spawn.close_timeout`` recorded by the stop's own
+    close, and again awaited by the cleanup's) makes the step ✗ naming it; a child that closed stays out."""
+    from types import SimpleNamespace
+
+    from auto_research import env
+    from auto_research.graph.runtime import _interrupt_cleanup
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import RunControl
+    from auto_research.units.spawn import Child, Spawner
+    from tests.test_subtree_stop import _registry
+
+    timeouts = env.runtime_timeouts()
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: timeouts._replace(child_close_s=0.2))
+    monitor = RunMonitor(jsonl_path=tmp_path / "ledger.jsonl")
+    control = RunControl()
+    control.request_stop("human /stop")
+    handler = _Handler([])
+
+    async def life(slow: bool):  # an idle child's run task; a slow one's close outlasts the bound
+        try:
+            await asyncio.Event().wait()
+        finally:
+            if slow:
+                await asyncio.sleep(0.6)
+
+    async def _main():
+        spawner = Spawner(_registry(), context=SimpleNamespace(run_id=None, run_control=None, monitor=monitor,
+                                                               router=None))
+        for name, slow in (("kid", True), ("quick", False)):
+            child = spawner.children[name] = Child(instance=name, parent="lead", definition="reviewer",
+                                                   source=name, status="idle")
+            child.task = asyncio.create_task(life(slow))
+        await asyncio.sleep(0)
+        await spawner.close()  # the stop's own step: kid's close outlasts the bound
+        await _interrupt_cleanup(control, sandboxes=[], mcp_client=None, human_handler=handler, monitor=monitor,
+                                 spawner=spawner)
+
+    asyncio.run(_main())
+    (checklist,) = handler.sent
+    assert "child units closed leaf to root ✗ (kid: still closing after 0.2 s)" in checklist, checklist
+    assert "quick" not in checklist and checklist.rstrip().endswith("cleanup finished with failures"), checklist
+
+
+def test_a_child_whose_close_ends_within_the_second_close_leaves_the_child_units_step_a_success(tmp_path,
+                                                                                                monkeypatch):
+    """Row ST4 (F6): the stop's own close times out on a slow child (its ``spawn.close_timeout`` stays the record),
+    the cleanup's close awaits it and sees it finish: nothing is left closing, the step is ✓."""
+    from types import SimpleNamespace
+
+    from auto_research import env
+    from auto_research.graph.runtime import _interrupt_cleanup
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import RunControl
+    from auto_research.units.spawn import Child, Spawner
+    from tests.test_subtree_stop import _registry
+
+    timeouts = env.runtime_timeouts()
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: timeouts._replace(child_close_s=0.2))
+    monitor = RunMonitor(jsonl_path=tmp_path / "ledger.jsonl")
+    control = RunControl()
+    control.request_stop("human /stop")
+    handler = _Handler([])
+
+    async def life():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.3)  # past the first close's bound, within the second's
+
+    async def _main():
+        spawner = Spawner(_registry(), context=SimpleNamespace(run_id=None, run_control=None, monitor=monitor,
+                                                               router=None))
+        child = spawner.children["kid"] = Child(instance="kid", parent="lead", definition="reviewer",
+                                                source="kid", status="idle")
+        child.task = asyncio.create_task(life())
+        await asyncio.sleep(0)
+        await spawner.close()
+        await _interrupt_cleanup(control, sandboxes=[], mcp_client=None, human_handler=handler, monitor=monitor,
+                                 spawner=spawner)
+
+    asyncio.run(_main())
+    (checklist,) = handler.sent
+    assert "child units closed leaf to root ✓" in checklist and "✗" not in checklist, checklist
+    events = [json.loads(line)["event"] for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert events.count("spawn.close_timeout") == 1, events
+
+
+def test_a_run_whose_children_all_closed_keeps_the_child_units_step_a_success(tmp_path):
+    from types import SimpleNamespace
+
+    from auto_research.graph.runtime import _interrupt_cleanup
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import RunControl
+    from auto_research.units.spawn import Child, Spawner
+    from tests.test_subtree_stop import _registry
+
+    monitor = RunMonitor(jsonl_path=tmp_path / "ledger.jsonl")
+    control = RunControl()
+    control.request_stop("human /stop")
+    handler = _Handler([])
+
+    async def _main():
+        spawner = Spawner(_registry(), context=SimpleNamespace(run_id=None, run_control=None, monitor=monitor,
+                                                               router=None))
+        child = spawner.children["kid"] = Child(instance="kid", parent="lead", definition="reviewer",
+                                                source="kid", status="idle")
+        child.task = asyncio.create_task(asyncio.Event().wait())
+        await asyncio.sleep(0)
+        await _interrupt_cleanup(control, sandboxes=[], mcp_client=None, human_handler=handler, monitor=monitor,
+                                 spawner=spawner)
+
+    asyncio.run(_main())
+    (checklist,) = handler.sent
+    assert "child units closed leaf to root ✓" in checklist and "✗" not in checklist, checklist
+
+
 def test_an_outer_cancel_mid_cleanup_lets_every_step_run_then_ends_cancelled(tmp_path):
     order, sent, _, cancelled = _cleanup(tmp_path, sandbox_hang=2.0, cancel_after=0.2)
     assert order == ["sandbox", "reset", "mcp", "checklist", "connector"]
@@ -336,6 +454,9 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
     closed: list[str] = []
 
     class Session:
+        def halt(self, _control):  # the stop's halt (``AuthoringSession.halt``): its close stays with the cleanup
+            closed.append("halt")
+
         async def aclose(self):
             closed.append("aclose")
 
@@ -357,7 +478,7 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
     group = Group(name="analyst_lead/call_1", number=1, session=session, spec=object())
     driver.groups[group.name] = group
     asyncio.run(driver.close())
-    assert closed == [] and control.authoring_sessions["analyst_lead/call_1"] is session and driver.session is None
+    assert closed == ["halt"] and control.authoring_sessions["analyst_lead/call_1"] is session and driver.session is None
     # The link's record says it ended with the run (B5c), so a resume never reads it as open.
     assert [(e, d["status"], d["group"]) for e, d in recorded] == [
         ("analyst.tool.link_record", "stopped", "analyst_lead/call_1")]
@@ -451,6 +572,9 @@ def test_a_stop_closes_every_open_session_leaf_to_root_after_the_units_processes
 
         async def close(self):
             order.append("units")
+
+        def close_problems(self):
+            return []
 
     control = RunControl()
     control.request_stop("human /stop")

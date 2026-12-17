@@ -837,7 +837,8 @@ drives the bounded rework loop:
   (`_stop_ci`, before the tree is reset) stop it, so a queued run runs nothing, a running one's
   pytest process is killed and a watch cancels the run so an environment build ends through
   `_gate_environment`'s own cancel handler (`gate.CiStopped`); `aclose` waits, up to 60 s, until no
-  run is under way, and a call after the close runs nothing. **Limits:** the pipeline's own
+  run is under way, and a call after the close runs nothing. **The run's stop** halts the session at its
+  request (`halt`, below): from then on `run_ci` answers `guard.stop.NOT_RUN` and records no `coder.ci.start`. **Limits:** the pipeline's own
   (`gate_test_timeout_s` per pytest run, `env_build.build`'s per-command limit); the Codex endpoint's
   `tool_timeout_sec` is `gate.ci_run_limit_s(worktree)` (the build limit plus four configured test
   timeouts: the data sets' prefetch, the change's two runs and the regression run as the margin, plus one
@@ -1299,8 +1300,14 @@ answers only the escalation server's elicitations (accepted) and another server'
 
 ```python
 async def run_gate(worktree: Path, tool_spec: ToolSpec, *, target=None,
-                   test_runner=None, config=None) -> GateReport
+                   test_runner=None, config=None, runner=None) -> GateReport
 ```
+
+`runner` (an `env_build.StoppableRunner`): the gate's stop. Its stop kills the default runner's pytest
+runs and cancels the gate (`gate._stops_with`, shared with `run_tests_job`), which then raises
+`gate.CiStopped`, never a verdict; a cancel from outside goes on as itself. The authoring session's
+default gate passes the session's (`AuthoringSession._runner`), which its halt stops; an injected
+`run_gate` hook keeps its two arguments `(worktree, tool_spec)` and gets none.
 
 `target` (row K1) is the toolkit the change is to (a `ToolkitContract`: its packages, manifest-key
 naming, default environment, test classes, store tools): the authoring session's
@@ -1525,7 +1532,7 @@ with the runtime's own functions, as Layer-B checks:
   `GateReport.infrastructure` — only when every failing check is one. Both `infrastructure.real_store`
   and `infrastructure.ci_copy` are `recurring` (`_INFRA_RECURRING`; main's ruling 2026-12-15), the rest
   `passing`, under the existing policy (`agents/DOCS.md`, `react._gate_infrastructure_failure`): a
-  `passing` failure is refunded to the holder's submit up to `INFRA_REFUNDS` (3) per session, a
+  `passing` failure is refunded to the holder's submit up to `tool_author_infra_refunds` (default 3) per session, a
   `recurring` one counts against the submission budget (likely to recur until a human acts, so the
   link's caps bound the retries); neither is judged against the change. A run
   that cannot be judged (its store, or the brief's data) ends Layer B with that one check. A run gets a store only when its packages include
@@ -1647,7 +1654,7 @@ its state, `spec1: not committed`, shown to the co-lead as a fact, user ruling 6
   investigates surrounding code/conventions, then files its verdict as its report through its own
   `turn_end` (RC3; `agents/DOCS.md`, `verdict_problems`). An unfiled review raises
   `roles.VerdictUnfiled`, which `submit_for_review`/`respond_to_review` answer as a co-lead
-  failure (`react._colead_failure`: a vendor's transient stop refunded within `COLEAD_REFUNDS`, any
+  failure (`react._colead_failure`: a vendor's transient stop refunded within `tool_author_colead_refunds`, any
   other counted), never a commit.
 
 Heavy agent/source imports are deferred into the functions (mirroring `merge_flow`), so
@@ -2004,8 +2011,10 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   directly (so the holder diagnoses each verdict rather than the run terminating).
   **The holder<->coder channel** (the holder's `message` to `coder` / `wait_for_reply` / `submit_for_review`):
   `start_drive(message)` runs one instruction in a background task and returns at once (a second
-  one while it runs raises); `send(message, *, mid_turn=False)` → `"started"` | `"queued"` |
-  `"steered"` | `"answered"` — an idle coder gets a new turn; a working one has the message
+  one while it runs raises; a halted session starts none and records nothing); `send(message, *,
+  mid_turn=False)` → `"started"` | `"queued"` | `"steered"` | `"answered"`, or `"not_run"` once halted
+  (`execute_coder_message` answers the holder `NOT_RUN`); a coder turn of a halted session (`_turn`)
+  raises `CancelledError("the run is stopping")` — an idle coder gets a new turn; a working one has the message
   **queued** and run as its next turn in the same task (`coder.queued` / `coder.queued.delivered`),
   unless `mid_turn` is set or the coder has an open question, in which case it is steered into the
   running turn (`CodingPipeline.steer`); `mark_question_open()` (the coder's `message(to="lead")`,
@@ -2095,7 +2104,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   and re-exported here for back-compat; the author's `message(to="human")` builds a typed
   `HumanQuery` and routes through `hitl.router.SeatRouter` (the channel every unit uses).
 
-- `gate.run_gate(worktree, tool_spec, *, target=None, test_runner=None, config=None)` → `GateReport` —
+- `gate.run_gate(worktree, tool_spec, *, target=None, test_runner=None, config=None, runner=None)` → `GateReport` —
   the deterministic gate (§9.4), run as the CI pipeline: `GateReport.jobs` lists every job of
   `gate.JOBS` (`change_scope`, `environments`, `no_fabrication`, `structural`, `minting`, `tests`,
   `regression`) with its status, reason and checks; `_job_of(name)` maps a check to its job,
@@ -2118,9 +2127,14 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `config/code_gate.yaml`. When no `test_runner` is injected, the default is the real
   `_default_test_runner` with the per-package timeout bound via `partial` (so an injected
   runner keeps its `(worktree, test_paths)` signature).
-- `gate._default_test_runner(worktree, test_paths, *, timeout_s=900, returns_tools=None, masked=None,
-  environment, regression=(), validation=())` → `dict` — the real
-  Layer-B runner: runs pytest twice in `environment` (the one `_gate_environment` built) (`--junitxml` to a throwaway
+- `gate._default_test_runner(worktree, test_paths, *, runner=None, **kwargs)` → `dict` — the real Layer-B
+  runner: `gate._default_test_run(worktree, test_paths, *, timeout_s=900, returns_tools=None, masked=None,
+  environment, regression=(), validation=(), runner=None, ...)` (synchronous) in a thread
+  (`asyncio.to_thread`), so the run's event loop keeps turning during every gate and CI test run; its
+  pytest runs start through `runner` (an `env_build.StoppableRunner`, a fresh one when none is given),
+  which a cancel of the awaiting coroutine stops (the pytest under way killed, a queued one never
+  started); the cancel propagates once the thread has returned. A timeout's partial output is decoded
+  from the runner's bytes. The body: runs pytest twice in `environment` (the one `_gate_environment` built) (`--junitxml` to a throwaway
   temp dir), `timeout_s` per invocation, with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` (only the plugins named
   with `-p` load; row T2). When `store.ci.store_tools(worktree)` finds a store tool and the
   configuration declares a store (`store.ci.mirror_of`), every pytest run but the live collection gets
@@ -2293,7 +2307,11 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     `PipelineStartFailed` when it cannot come up); `async send(message) -> str` (one later turn; a
     failed turn returns text marked `[harness error]`); `async steer(message) -> bool` (into the turn
     in flight, the first included, else `False`); `async stop()` (disposes everything it started;
-    idempotent, tolerant of never started); `async reopen(brief, restored_note) -> str` (concrete:
+    idempotent, tolerant of never started); `async interrupt()` (concrete, a no-op by default: ends the
+    turn in flight inside the program, which stays up, so it makes no further model request; nothing
+    off a turn; a failure raises: `ClaudeSdkBackend` sends `ClaudeSDKClient.interrupt()` while in a
+    turn, `CodexBackend` the app-server's `turn/interrupt` on the live turn id);
+    `async reopen(brief, restored_note) -> str` (concrete:
     `stop`, then `start` on the brief and the note joined by a blank line); `async probe(member,
     home) -> PipelineProbe`
     (classmethod: the program started in its jail with no model call, name and version, stopped);
@@ -2436,7 +2454,33 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   its stop raises `gate.CiStopped`. `gate.ci_run_limit_s(worktree)` → the longest run the
   configuration allows (above).
 - `merge_flow.AuthoringSession._stop_ci(wait_s=60)` — stops every coder CI run and waits until none is
-  under way (called by `aclose`). `build_authoring_session` hands `_build_backend(..., ci_run=)` a
+  under way (called by `aclose`).
+- `merge_flow.AuthoringSession.halt(control)` — the run's stop reaching the session (`RunControl.request_stop` and
+  `fail` call it for every session in `authoring_sessions`, before any await, passing themselves as
+  `control`; a link registered while the run is ending passes the run's; §9.3.1): synchronous,
+  idempotent, never raising. Stops every coder CI run (`_ci_closed`, each runner: a run under way ends
+  `stopped`, its pytest killed), closes the candidate environments (a solve or build under way killed),
+  schedules `_interrupt_coder` (the backend's `interrupt`, never awaited; a failure recorded
+  `coder.interrupt.error`), made before the drive's cancel so it reads the turn in flight first, then
+  cancels the drive task. From then on `run_ci` and the environment tools (`env_solve`, `env_pin_wheels`,
+  `cand_env_activate`, through `merge_flow._SessionEnvTools`, the wrapper over the attempt's `CandidateEnvs` that the backend
+  is handed and the session keeps) answer
+  `guard.stop.NOT_RUN.format(name=<tool>)` (a `run_ci` halted while it records its read of the brief
+  too, with no `coder.ci.start` and no result); the session's default gate stops with it
+  (`run_gate(runner=)`), and `run_gate_step` on a halted session, or a gate a halt stopped
+  (`_gate_stopped`), keeps a failing report (reason "the run is stopping") as `last_gate`, records
+  `gate.stopped` and neither `gate.result` nor the submission's checkpoint record, then ends its call as
+  the stop's cancel ends it: it holds at the run's stop (`guard.stop.StopGate(control).hold()`: the stop's
+  steps end, then the run task's cancel lands; `CancelledError` for a task no cancel reached), so the
+  holder's `submit_for_review` or `respond_to_review` is answered nothing, records no
+  `pipeline.link.counts` and a submit gives its submission back (a submission in flight is not charged,
+  §9.7 Resume); `start_drive` and `send` refuse
+  (above). The disconnect, the tree's reset and the patch stay with `aclose` in the teardown's step 3,
+  which first cancels a halt's interrupt still under way. Windows left open (residual): a Codex halt
+  while `turn_start`'s request is in flight finds no turn id and sends no interrupt (that turn runs to
+  the teardown's disconnect); a Claude interrupt may reach the CLI before the turn's query is written.
+  Codex's answer to an interrupt of a turn already over ("no active turn", "turn not found", the
+  app-server's own words in codex_cli_bin 0.171; its documentation names none) counts as done. `build_authoring_session` hands `_build_backend(..., ci_run=)` a
   callable reaching the session late (the same one-slot holder as the `message` handlers).
 - `merge_flow._build_backend(...)` → a `CodingPipeline` — the host's build: the implementation
   `harness.pipeline_class(member.runtime)` selects, refused (`ValueError`, nothing started) when it
@@ -2714,3 +2758,7 @@ says otherwise.
 - 2026-12-15 — Main's ruling: the prefetch selects a run's data sets by reading each test's marks against the
   run's `-m` statically; a data mark it cannot pin to one test (one inside a `pytest.param`) is kept and fetched
   (conservative: a set is never missed, a run may fetch a set its selection does not run).
+- 2026-12-16 — Module colead_shell, row CS3: the constants `INFRA_REFUNDS` and `COLEAD_REFUNDS` became the settings `tool_author_infra_refunds` and `tool_author_colead_refunds`.
+- 2026-12-16 — Module colead_shell, rows ST1, ST2: the gate's test runs leave the event loop (`_default_test_runner` → `_default_test_run` in a thread, a cancel kills its pytest); the run's stop halts every open coding session at its request (`AuthoringSession.halt`: CI runs stopped, `run_ci` and env tools answer not run, the coder interrupted through the new `CodingPipeline.interrupt`, the drive cancelled).
+- 2026-12-16 — Module colead_shell, review of ST1/ST2: the halt reaches the gate under way (`run_gate(runner=)`, `gate._stops_with`, `gate.stopped`, no verdict), a session halted before it registered starts no drive (`start_drive`, `send` → `not_run`, `_turn`), `run_ci` re-checks the halt after its brief read, `aclose` cancels the halt's interrupt, Codex's turn-already-over answer is not an error.
+- 2026-12-16 — Module colead_shell, stop join fix: a gate the halt stops, or does not start, ends the holder's call as the stop's cancel does (`halt(control)` keeps the run's control; `_gate_stopped` holds at `StopGate.hold` and raises `CancelledError`), so it is answered nothing, records no `pipeline.link.counts` and the submit's submission is given back.

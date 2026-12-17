@@ -1263,6 +1263,10 @@ class Chain:
             raise
         if control is not None:
             control.authoring_sessions[name] = session
+        # A stop requested while it connected found it unregistered: halted here, its coder told nothing.
+        ending = _run_ending(control)
+        if ending and hasattr(session, "halt"):
+            session.halt(control)
         if self.pool is not None:
             self.pool.sessions[name] = session
         # Where this link's OPENING CALL will be answered. The loop appends the assistant
@@ -1284,7 +1288,7 @@ class Chain:
         # and the holder keeps its turn (measured 2026-09-12: a blocking seed held the lead still
         # for 263 s). A session predating B (a benchmark's, a test double's) has no `start_drive`;
         # it keeps the blocking call, as `execute_coder_message` does for the same reason.
-        if not drive:
+        if not drive or ending:
             return session
         if hasattr(session, "start_drive"):
             session.start_drive(session.initial_message)

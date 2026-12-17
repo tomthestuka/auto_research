@@ -1469,7 +1469,32 @@ def _layer_b_verdict(rc1: int, outcomes: dict[str, str], out1: str) -> tuple[boo
     return True, ""
 
 
-async def _default_test_runner(
+async def _default_test_runner(worktree: Path, test_paths: list[str], *, runner: Any | None = None,
+                               **kwargs: Any) -> dict:
+    """:func:`_default_test_run` in a thread, so the run's event loop (every other unit, the UI socket,
+    the human's ``/stop``) keeps turning while the tests run, as the coder's ``run_ci`` runs do.
+    ``runner``: the ``env_build.StoppableRunner`` its pytest runs start through, a fresh one when none
+    is given. A cancel of the awaiting coroutine (the stop's cancel of the run task) stops it, which
+    kills the pytest under way and lets a queued one start nothing; the cancel propagates once the
+    thread has returned, so no test run outlives the gate."""
+    from auto_research.sandbox.env_build import StoppableRunner
+
+    runner = runner if runner is not None else StoppableRunner()
+    run = asyncio.ensure_future(asyncio.to_thread(_default_test_run, worktree, test_paths, runner=runner,
+                                                  **kwargs))
+    try:
+        return await asyncio.shield(run)
+    except asyncio.CancelledError:
+        runner.stop()
+        while not run.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({run})
+        if not run.cancelled():
+            run.exception()  # retrieved: the thread's own end (the stop's "stopped while it ran") is not news
+        raise
+
+
+def _default_test_run(
     worktree: Path, test_paths: list[str], *, timeout_s: int = 900,
     returns_tools: dict[str, tuple[str, str]] | None = None, masked: Path | None = None,
     environment: Any, regression: list[str] | tuple[str, ...] = (), validation: list | tuple = (),
@@ -1671,7 +1696,8 @@ async def _default_test_runner(
         # scratch is gone before run 2, whatever TMPDIR says.
         argv = [*argv, "--basetemp=/tmp/pytest-gate"]
         try:
-            # ``runner``: a ``StoppableRunner`` whose stop kills the run (the coder's run_ci), else as is.
+            # ``runner``: a ``StoppableRunner`` whose stop kills the run (a cancel of the gate, the coder's
+            # run_ci's stop); ``subprocess.run`` only for a call of this body by hand.
             proc = (runner or subprocess.run)(
                 argv,
                 cwd=str(worktree), capture_output=True, text=True, env=run_env, timeout=timeout_s,
@@ -1679,7 +1705,9 @@ async def _default_test_runner(
         except subprocess.TimeoutExpired as exc:
             # A test that runs longer than the cap is a Layer-B *failure* (rework, then honest
             # failure), never an exception that aborts the whole run. Keep any partial output.
-            partial_out = "".join(p for p in (exc.stdout, exc.stderr) if isinstance(p, str))
+            # (a ``StoppableRunner`` hands it over undecoded, as ``Popen.communicate`` raises it)
+            partial_out = "".join(p.decode(errors="replace") if isinstance(p, bytes) else p
+                                  for p in (exc.stdout, exc.stderr) if isinstance(p, (str, bytes)))
             return 124, f"pytest timed out after {exc.timeout:.0f}s\n{partial_out}".strip(), {}
         return (
             proc.returncode,
@@ -2157,6 +2185,42 @@ def _report_hash(layer_a: list[CheckResult], layer_b: list[CheckResult]) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+@contextlib.asynccontextmanager
+async def _stops_with(runner: Any | None, what: str):
+    """The block a ``runner`` (an ``env_build.StoppableRunner``) stops: its stop kills the pytest runs
+    it starts, and a watch cancels the block, so an environment build ends through
+    :func:`_gate_environment`'s own cancel handler; the block then raises :class:`CiStopped` (``what``
+    names it). Without a runner, the block as it is."""
+    if runner is None:
+        yield
+        return
+    task = asyncio.current_task()
+    entry = task.cancelling()
+    sent: list[bool] = []
+
+    async def watch() -> None:
+        while not runner.stopped:
+            await asyncio.sleep(0.2)
+        sent.append(True)
+        task.cancel()
+
+    watcher = asyncio.ensure_future(watch())
+    try:
+        yield
+    except asyncio.CancelledError:
+        if sent:
+            task.uncancel()  # the watch's own cancel ends here
+        if not runner.stopped or task.cancelling() > entry:
+            raise  # a cancel from outside (the run's stop) goes on as itself
+        raise CiStopped(f"{what} was stopped") from None
+    except Exception:
+        if runner.stopped:
+            raise CiStopped(f"{what} was stopped") from None
+        raise
+    finally:
+        watcher.cancel()
+
+
 async def run_gate(
     worktree: Path,
     tool_spec: ToolSpec,
@@ -2164,6 +2228,24 @@ async def run_gate(
     target: ToolkitContract | None = None,
     test_runner: TestRunner | None = None,
     config: dict | None = None,
+    runner: Any | None = None,
+) -> GateReport:
+    """:func:`_run_gate`, stopped by ``runner`` (an ``env_build.StoppableRunner``; the authoring session's,
+    which its halt stops): its stop kills the default runner's pytest runs and ends the gate with
+    :class:`CiStopped` (:func:`_stops_with`), never a verdict."""
+    async with _stops_with(runner, "the CI pipeline"):
+        return await _run_gate(worktree, tool_spec, target=target, test_runner=test_runner, config=config,
+                               runner=runner)
+
+
+async def _run_gate(
+    worktree: Path,
+    tool_spec: ToolSpec,
+    *,
+    target: ToolkitContract | None = None,
+    test_runner: TestRunner | None = None,
+    config: dict | None = None,
+    runner: Any | None = None,
 ) -> GateReport:
     """Run the deterministic gate — the toolkit's CI pipeline — over an authored tool in
     ``worktree`` (§9.4): the one entry point for every job of :data:`JOBS`.
@@ -2194,7 +2276,7 @@ async def run_gate(
 
     watched = None
     if test_runner is None:
-        test_runner, watched = _default_runner(worktree, targets, tool_spec, target=target)
+        test_runner, watched = _default_runner(worktree, targets, tool_spec, runner, target=target)
 
     layer_a: list[CheckResult] = []
     findings: list[CheckResult] = []
@@ -2410,27 +2492,12 @@ async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | No
     worktree = Path(worktree)
     target = _target(target)
     declared = tuple(job.name for job in declared_ci(target).jobs)
-    task = asyncio.current_task()
-
-    async def watch() -> None:
-        while not (runner is not None and runner.stopped):
-            await asyncio.sleep(0.2)
-        task.cancel()
-
-    watcher = asyncio.ensure_future(watch()) if runner is not None else None
-    try:
+    async with _stops_with(runner, "the run"):
         targets = collect_targets(worktree, target)
         test_runner, watched = _default_runner(worktree, targets, tool_spec, runner, target=target)
         outcome = await _judged_tests(worktree, targets, changeset_manifest(worktree, target),
                                       _git(worktree, "rev-parse", "HEAD").strip(), test_runner, watched,
                                       target)
-    except (asyncio.CancelledError, Exception):
-        if runner is not None and runner.stopped:
-            raise CiStopped("the run was stopped") from None
-        raise
-    finally:
-        if watcher is not None:
-            watcher.cancel()
     determinism = CheckResult(name="determinism", layer="A", passed=bool(outcome.get("deterministic", True)),
                               detail=outcome.get("determinism_detail", ""))
     checks = [c for c in (determinism, *outcome.get("results", [])) if _computed_by_the_test_runs(c.name)]

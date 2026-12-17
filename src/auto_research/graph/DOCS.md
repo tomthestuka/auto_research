@@ -111,7 +111,8 @@ nothing re-spawns recursively.
   human edge and the monitor; `wire_seats(commands_to=(socket,))` attaches the run's commands; a bind
   failure (`UiSocketError`) is recorded `run.ui_socket.error` and refuses the launch.
   **A stop tears down leaf to root, in the run task** (ruling D8; `_interrupt_cleanup`): the spawned
-  units leaf to root (`Spawner.close`), resumed seats and awaited replies (`cancel_resumed`, which also
+  units leaf to root (`Spawner.close`; its checklist line is ✗ naming each child still closing or whose close failed,
+  `Spawner.close_problems`), resumed seats and awaited replies (`cancel_resumed`, which also
   cancels the run's background tasks: each spawned seat's life), each sandbox, every open coding session
   (`open_sessions`, leaf to root by the run's `teardown_order`), the MCP client, the store keys,
   `run.interrupted` + `run.summary`, the landing checklist (`_stop_checklist`), the connector last;
@@ -484,3 +485,5 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-09 — Module data_sets, row DS1: `bind_run_data_sets` (the toolkits' data sets pinned at a fresh launch after the store reconcile, a resume's bound as recorded), `RunLaunch(recorded_ci=)`, `run.start` `toolkit_ci.<toolkit>.data_sets`.
 - 2026-12-15 — Module data_sets, review L4, L8: `release_run_contract` releases the data set pins with the last
   run holding the contract; tests pin a resume's recorded pins through `run_research` and `store.launch.error`.
+- 2026-12-16 — Module colead_shell, row ST4: the stop checklist's "child units closed leaf to root" is ✗, naming the children, when a child's close timed out or failed (it read ✓ after a `spawn.close_timeout`).
+- 2026-12-16 — Module colead_shell, row ST4 (F6): `Spawner.close_problems()` names only children still closing after the last close ("still closing after N s") or whose close failed; a late close stays the ledger's `spawn.close_timeout`.

@@ -1418,7 +1418,9 @@ class CoderProgram:
         self.refuse_start: str | None = None
         #: Set to hold the program's bring-up until released (a stop landing during a start).
         self.hold_start: threading.Event | None = None
-        #: The bring-up and close, in the order they happened.
+        #: Set once a backend reads the reply of a turn it sent (the turn is in flight on its side too).
+        self.reading = threading.Event()
+        #: The bring-up, each interrupt of a turn in flight (``"interrupted"``) and the close, in order.
         self.log: list[str] = []
 
     def bring_up(self) -> None:
@@ -1456,16 +1458,23 @@ class ProgramClaudeClient:
     async def receive_response(self):
         from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 
-        while not self.program.release.is_set():
+        self.program.reading.set()
+        while not self.program.release.is_set() and self.in_turn:
             await asyncio.sleep(0.005)
         failure = self.program.fail
-        if failure is None:
+        if failure is None and self.in_turn:
             yield AssistantMessage(content=[TextBlock(text=self.program.text)], model="m")
         self.in_turn = False
         yield ResultMessage(subtype="error_during_execution" if failure else "success", duration_ms=1,
                             duration_api_ms=1, is_error=failure is not None, num_turns=1,
                             session_id=f"s{self.program.starts}", result=failure,
                             total_cost_usd=0.25 * len(self.program.sent) if self.program.spend else 0.0)
+
+    async def interrupt(self) -> None:
+        """The CLI ends the turn in flight (its interrupt control request)."""
+        if self.in_turn:
+            self.program.log.append("interrupted")
+            self.in_turn = False
 
     async def disconnect(self) -> None:
         self.program.stops += 1
@@ -1530,10 +1539,20 @@ class ProgramCodexClient:
         threading.Thread(target=feed, daemon=True).start()
 
     def next_turn_notification(self, turn_id: str) -> Any:
+        self.program.reading.set()
         note = self.turns[turn_id].get()
         if isinstance(note, BaseException):
             raise note
         return note
+
+    def turn_interrupt(self, _thread_id: str, turn_id: str) -> Any:
+        """The app-server ends the turn: its ``turn/completed``, status ``interrupted``."""
+        self.program.log.append("interrupted")
+        notes = self.turns.get(turn_id)
+        if notes is not None:
+            notes.put(SimpleNamespace(method="turn/completed", payload=SimpleNamespace(
+                turn=SimpleNamespace(status="interrupted", error=None))))
+        return SimpleNamespace()
 
     def unregister_turn_notifications(self, turn_id: str) -> None:
         self.turns.pop(turn_id, None)

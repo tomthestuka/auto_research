@@ -1383,6 +1383,10 @@ class AnalystAgent(Unit):
         if self.run_control is not None:
             self.run_control.authoring_sessions[slot] = session
         try:
+            if _run_ending(self.run_control):
+                # A stop requested while it connected found it unregistered: halted, its coder told nothing.
+                session.halt(self.run_control)
+                raise asyncio.CancelledError("the run is stopping")
             return await self._drive_authoring_loop(session, tool_spec, human_handler)
         finally:
             held = self.run_control.authoring_sessions if self.run_control is not None else {}

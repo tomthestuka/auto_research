@@ -162,6 +162,11 @@ class CodingPipeline(ABC):
         safe point, and the holder reaches the coder inside the turn it is already running, so an
         answer to the coder's own question lands without starting a new turn."""
 
+    async def interrupt(self) -> None:
+        """End the turn in flight inside the program, so it makes no further model request (the run's
+        stop, ``AuthoringSession.halt``); nothing when no turn is in flight or the program offers no
+        interrupt (this default). The program stays up: :meth:`stop` disposes of it. A failure raises."""
+
     @abstractmethod
     async def stop(self) -> None:
         """Dispose of everything this instance started. Called from a ``finally`` and from

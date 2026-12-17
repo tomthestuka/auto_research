@@ -17,7 +17,8 @@ the ledger (``unit.spawn``). It ends when its link closes (``unit.end``), or wit
 ``submission`` (``units.reach``) is bound to the submission's tree and recorded on ``unit.turn.start`` as
 ``reach: {submission, base}``; the turn's processes are its own: its opener over that reach, and its shell
 (``bash_exec``, ``list_env``, ``use_env``) jailed over it without network, the tree read-only and on its
-Python path, in the changed package's environment; a tree holding a store tool gets a throwaway CI store
+Python path, its server in the toolkit's default environment and each command in the changed package's
+environment (its ``use_env`` state); a tree holding a store tool gets a throwaway CI store
 (``store.ci``, the code the CI pipeline uses), seeded with the brief's validation records, whose relay
 plugin the task names. The shell and its CI store start at the turn's first shell call; the shell, its CI
 store, its home and the unit's ``/tmp`` are removed when the turn ends. The co-lead runs no REPL: it
@@ -39,6 +40,7 @@ from typing import Any
 
 from auto_research.agents.roles import VerdictDraft, VerdictUnfiled, _one_turn_at_a_time, _payload_text
 from auto_research.harness.loop import ReactBudgetExhausted
+from auto_research.sandbox.registry import ToolkitRegistry
 from auto_research.schemas import ToolReviewVerdict
 from auto_research.units.unit import TURN_END, TurnTask, Unit, keyed_turn
 
@@ -67,6 +69,8 @@ class AnalystColeadAgent(Unit):
     report_models = (ToolReviewVerdict,)
     #: The reach bound for the turn running now (``{submission, base}``), recorded on its start line.
     binding: dict[str, Any] | None = None
+    #: Where the turn's shell commands run and why (``{env, reason}``, ``colead.shell_env``), told beside the tree.
+    shell_env: dict[str, str] | None = None
 
     def _turn_start_fields(self) -> dict[str, Any]:
         return {"reach": dict(self.binding)} if self.binding else {}
@@ -103,6 +107,8 @@ class AnalystColeadAgent(Unit):
         # minted task names no folder, so it is the same bytes in every run.
         where = (self.binding or {}).get("submission")
         system = f"{self.prompt}\n\nThis review's submitted tree: {where}" if where else self.prompt
+        if self.shell_env:
+            system += f"\nYour shell's commands run in {self.shell_env['env']} ({self.shell_env['reason']})."
         messages = [ModelMessage(role="system", content=system), ModelMessage(role="user", content=task)]
         self.last_response = None  # the stop an unfiled end reads is this turn's
         try:
@@ -190,61 +196,105 @@ class _ReviewShell:
     """The turn's shell server (``units.wiring._builtin_server_config``), started once, at its first call,
     with the turn's CI store when the tree holds a store tool; a start that fails raises
     :class:`ShellStartFailed`, ending the review turn as its recorded failure (main's ruling on row C1's F1,
-    as for a REPL that cannot start); :meth:`close` ends both, a store whose start raised included."""
+    as for a REPL that cannot start). Its start and its close run in one host task of its own, as every
+    unit's shell does (``units.wiring._host_shell``: an MCP client's cancel scope is left by the task that
+    entered it; row CS2): the CI store, the plugin file and the client built (:meth:`_make`, in a thread),
+    the client started, held until :meth:`close`, then the client shut down and the store stopped, a store
+    whose start raised included. A close that cuts the start while :meth:`_make` runs waits for its thread
+    to return before the store is stopped and before the close returns (a cancel leaves the thread running,
+    review F3): what the thread made is removed by the turn's end, and the cut client is never started."""
 
     def __init__(self, make_config: Any, ci_spec: Mapping[str, Any] | None, plugins: Path) -> None:
         self._make_config, self._ci_spec, self._plugins = make_config, ci_spec, plugins
-        self._client: Any = None
+        self._client: Any = None  # set by the host task (``_host_shell``)
         self._store: Any = None
-        self._started: Any = None  # the one start (a task), its failure kept for every later call
+        self._host: Any = None  # (task, ready, stop): the one start, its failure kept for every later call
+        import threading
+
+        #: Set when :meth:`_make`'s thread returns.
+        self._made = threading.Event()
         self.tmp: Path | None = None
 
     async def call_tool(self, kind: str, arguments: dict, **_kwargs: Any) -> dict:
         import asyncio
 
-        if self._started is None:
-            self._started = asyncio.ensure_future(self._start())
+        from auto_research.units.wiring import _host_shell
+
+        if self._host is None:
+            ready: asyncio.Future = asyncio.get_running_loop().create_future()
+            ready.add_done_callback(lambda f: f.cancelled() or f.exception())
+            stop = asyncio.Event()
+            self._host = (asyncio.create_task(self._hosted(_host_shell, ready, stop), name="review shell"),
+                          ready, stop)
         try:
-            await asyncio.shield(self._started)  # one start per turn
+            await asyncio.shield(self._host[1])  # one start per turn
         except Exception as exc:  # noqa: BLE001 — the review turn's recorded failure (main's ruling, C1-fix 2)
             raise ShellStartFailed(f"the co-lead's shell did not start ({type(exc).__name__}: "
                                    f"{str(exc)[:300]})") from exc
         return await self._client.call_tool(kind, arguments)
 
-    async def _start(self) -> None:
+    async def _hosted(self, host: Any, ready: Any, stop: Any) -> None:
         import asyncio
 
-        from auto_research.env import runtime_timeouts
+        try:
+            await host(self, ready, stop)
+        finally:
+            if self._store is not None or not self._made.is_set():
+                # A cut start: _make's thread (submitted before the host's first await) may still be
+                # starting the store, so it is awaited first.
+                await asyncio.shield(asyncio.to_thread(self._made.wait))
+            if self._store is not None:
+                await asyncio.to_thread(self._store.stop)
+
+    def _make(self) -> Any:
+        """The client, unstarted, after the turn's CI store started and its plugin was written (in a thread)."""
         from auto_research.sandbox.mcp_client import MCPToolClient
 
         env: dict[str, str] = {}
         extra: tuple[str, ...] = ()
-        if self._ci_spec is not None:
-            from auto_research.store import ci
+        try:
+            if self._ci_spec is not None:
+                from auto_research.store import ci
 
-            # Held before it starts, so the turn's close stops a store whose start raised or was cut.
-            self._store = ci.CIStore(**self._ci_spec)
-            await asyncio.to_thread(self._store.start)
-            self._plugins.mkdir(parents=True, exist_ok=True)
-            (self._plugins / f"{ci.PLUGIN_NAME}.py").write_text(ci.PLUGIN_SOURCE, encoding="utf-8")
-            env = {**self._store.env, PLUGIN_VARIABLE: f"/tmp/{PLUGIN_FOLDER}"}
-            extra = (str(self._store.socket_dir),)
-        self._client = MCPToolClient(servers=[self._make_config(extra, env)])
-        async with asyncio.timeout(runtime_timeouts().shell_start_s):
-            await self._client.start()
+                # Held before it starts, so the host task stops a store whose start raised.
+                self._store = ci.CIStore(**self._ci_spec)
+                self._store.start()
+                self._plugins.mkdir(parents=True, exist_ok=True)
+                (self._plugins / f"{ci.PLUGIN_NAME}.py").write_text(ci.PLUGIN_SOURCE, encoding="utf-8")
+                env = {**self._store.env, PLUGIN_VARIABLE: f"/tmp/{PLUGIN_FOLDER}"}
+                extra = (str(self._store.socket_dir),)
+            return MCPToolClient(servers=[self._make_config(extra, env)])
+        finally:
+            self._made.set()
 
     async def close(self) -> None:
+        """The host task told to stop (a start still under way cut) and awaited: it shuts the client down and
+        stops the store; raises what that raised, nothing on a normal close."""
         import asyncio
 
+        if self._host is None:
+            return
+        task, ready, stop = self._host
+        stop.set()
+        if not ready.done():  # a start still under way (a hung server): cut, closed in its task
+            task.cancel()
         try:
-            if self._started is not None and not self._started.done():
-                self._started.cancel()
-                await asyncio.wait({self._started})
-            if self._client is not None:
-                await self._client.shutdown()
-        finally:
-            if self._store is not None:
-                await asyncio.to_thread(self._store.stop)
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not task.cancelled():  # an outer cancel, not the start this close cut
+                raise
+
+
+class _ReviewRegistry(ToolkitRegistry):
+    """A review turn's registry: no toolkit tool (the co-lead declares none), its shell's root the submitted
+    tree, so a command the backend wraps in another environment keeps the tree on its Python path."""
+
+    def __init__(self, worktree: Path) -> None:
+        super().__init__([], disabled_tools=[])
+        self._tree = Path(worktree)
+
+    def root_of(self, tool_name: str) -> Path | None:
+        return self._tree
 
 
 def _git_head(worktree: Path) -> str | None:
@@ -255,22 +305,28 @@ def _git_head(worktree: Path) -> str | None:
         return None
 
 
-def _package_environment(worktree: Path, target: Any, settings: Any) -> Any:
+def _package_environment(worktree: Path, target: Any, settings: Any) -> tuple[Any, str]:
     """The environment of the package the change touches (its ``tool_config.yaml`` ``env``), as the run's
-    catalogue lists it; the toolkit's default otherwise."""
+    catalogue lists it, else the toolkit's default; with the reason, recorded and told (review F5)."""
     from auto_research.sandbox.gate import _package_env, collect_targets
 
     try:
         packages = {path.relative_to(worktree).parts[0] for path in collect_targets(worktree, target)}
     except Exception:  # noqa: BLE001 — an unreadable change runs in the default environment
-        packages = set()
-    names = {_package_env(worktree / package) for package in packages} - {None, target.default_env}
-    if len(names) == 1:
-        wanted = f"ar-{next(iter(names))}"
-        found = next((env for env in (settings.catalogue() if settings.catalogue else ()) if env.name == wanted), None)
-        if found is not None:
-            return found
-    return settings.environment
+        return settings.environment, "default: the change could not be read"
+    named = {_package_env(worktree / package) for package in packages} - {None}
+    names = named - {target.default_env}
+    if not names:
+        return settings.environment, ("package environment (the toolkit's default)" if named
+                                      else "default: no package names an environment")
+    if len(names) > 1:
+        return settings.environment, f"default: packages name several environments ({', '.join(sorted(names))})"
+    wanted = f"ar-{next(iter(names))}"
+    found = next((env for env in (settings.catalogue() if settings.catalogue else ()) if env.name == wanted), None)
+    if found is None:
+        return settings.environment, (f"default: {wanted} is not built in this run (a change to envs/ runs only "
+                                      "in the CI pipeline)")
+    return found, "package environment"
 
 
 class LinkReviews:
@@ -347,7 +403,6 @@ class LinkReviews:
 
         from auto_research.sandbox.opener import Opener
         from auto_research.sandbox.persistent import PersistentSandbox
-        from auto_research.sandbox.registry import ToolkitRegistry
         from auto_research.units.reach import bind_submission, make_runtime_roots, resolve_reach
         from auto_research.units.wiring import SandboxSettings, _builtin_server_config, shell_listing, unit_tmp
 
@@ -363,17 +418,28 @@ class LinkReviews:
         make_runtime_roots(unit.definition, run_id=self.run_id, instance=instance)
         reach = resolve_reach(unit.definition, run_id=self.run_id, instance=instance)
         tmp = unit_tmp(self.run_id, instance, fresh=True)
-        environment = _package_environment(worktree, self.target, settings)
+        # The server runs in the toolkit's default environment, which carries its own packages (row CS1: a
+        # package's pipeline environment may hold no mcp); each command runs in the changed package's
+        # environment, the shell's use_env state, wrapped by the backend over the submitted tree.
+        environment = settings.environment
         make = functools.partial(self._server_config, _builtin_server_config, environment, worktree,
                                  settings, reach, tmp)
         shell = _ReviewShell(make, ci_spec, tmp / PLUGIN_FOLDER)
         unit.opener = Opener.for_unit(read=reach.read, write=reach.write, tmp=tmp, label=f"opener-{instance}")
-        registry = ToolkitRegistry([], disabled_tools=[])
+        registry = _ReviewRegistry(worktree)
         registry.load_mcp(listing)
         unit.registry = registry
         unit.sandbox = PersistentSandbox(toolkit_root=worktree, workdir=unit.report_dir, mcp_client=shell,
                                          environment=environment, environments=settings.catalogue, reach=reach,
                                          tmp=tmp, label=f"repl-{instance}")
+        package, reason = _package_environment(worktree, self.target, settings)
+        if package.name != environment.name:
+            unit.sandbox.shell_environment = package.name
+        unit.shell_env = {"env": package.name, "reason": reason}
+        if self.monitor is not None:
+            await self.monitor.record("run", "colead.shell_env", level=3, actor=instance,
+                                      summary=f"{instance}'s shell runs in {package.name} ({reason})",
+                                      data=dict(unit.shell_env))
         shell.tmp = tmp
         return shell
 
@@ -396,6 +462,7 @@ class LinkReviews:
             await shell.close()
         finally:
             opener, unit.opener, unit.sandbox, unit.registry, unit.binding = unit.opener, None, None, None, None
+            unit.shell_env = None
             if opener is not None:
                 opener.close()
             bind_submission(self.run_id, self.instance, None)

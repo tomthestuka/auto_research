@@ -2458,6 +2458,10 @@ async def execute_coder_message(
             "submit_for_review to run the CI pipeline.)"
         )
     outcome = await session.send(instructions, mid_turn=bool(mid_turn))
+    if outcome == "not_run":  # the session halted: the run is stopping (``AuthoringSession.halt``)
+        from auto_research.guard.stop import NOT_RUN
+
+        return ToolOutcome(text=NOT_RUN.format(name="message"), is_error=True)
     if outcome == "answered":
         text = (
             "Delivered inside the turn the coder is running, as the answer to its question. "
@@ -2815,7 +2819,11 @@ async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
     if unready is not None:
         return unready
     session.submits_used += 1
-    gate = await session.run_gate_step()
+    try:
+        gate = await session.run_gate_step()
+    except asyncio.CancelledError:
+        session.submits_used -= 1  # a submission the run's stop ended in flight is not charged (§9.7)
+        raise
     if not gate.passed and gate.infrastructure:
         return _gate_infrastructure_failure(gate, session)
     if not gate.passed:
@@ -2866,20 +2874,18 @@ async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
     )
 
 
-#: Passing co-lead failures a coding session refunds before they count (ruling C3c).
-COLEAD_REFUNDS = 3
-#: Passing CI-pipeline infrastructure failures a coding session refunds before they count (S7, ruling B).
-INFRA_REFUNDS = 3
-
-
 def _gate_infrastructure_failure(gate: Any, session: Any) -> ToolOutcome:
     """A CI pipeline that could not judge the change for a cause outside it (``GateReport.infrastructure``:
     its throwaway store did not start, or the real store did not answer), as the lead reads it. As a
-    co-lead failure (C3c): a passing one is refunded, up to ``INFRA_REFUNDS`` per session; after those,
+    co-lead failure (C3c): a passing one is refunded, up to ``tool_author_infra_refunds`` (S7, ruling B)
+    per session; after those,
     and for one likely to recur, the submission counts, so the link's own caps bound the retries."""
+    from auto_research.sandbox.merge_flow import _cap
+
+    allowed = _cap("tool_author_infra_refunds", 3)
     cause = "; ".join(c.detail for c in gate.layer_b if c.name.startswith("infrastructure.") and not c.passed)
     refunded = int(getattr(session, "infra_refunds", 0) or 0)
-    if gate.infrastructure == "passing" and refunded < INFRA_REFUNDS:
+    if gate.infrastructure == "passing" and refunded < allowed:
         session.infra_refunds = refunded + 1
         session.submits_used -= 1
         return ToolOutcome(text=(
@@ -2887,7 +2893,7 @@ def _gate_infrastructure_failure(gate: Any, session: Any) -> ToolOutcome:
             "committed and this call is not counted against your budget. Call submit_for_review again."),
             is_error=True)
     why = ("it is likely to recur until a human acts" if gate.infrastructure == "recurring"
-           else f"after {INFRA_REFUNDS} such failures on this link were not counted")
+           else f"after {allowed} such failures on this link were not counted")
     return ToolOutcome(text=(
         f"The CI pipeline could not judge the change: {cause}. This lies outside the change, and {why}, so "
         "this call counts against your budget. Nothing was committed. Say so in your report."), is_error=True)
@@ -2902,7 +2908,7 @@ def _colead_failure(
 
     The co-lead's failure (its review turn's, row C1) ends neither the lead's turn nor the run. A passing
     failure (overload, rate, an unreachable vendor, or a vendor's transient stop that left the
-    verdict unfiled) is refunded, so the lead may call again, up to ``COLEAD_REFUNDS`` per session;
+    verdict unfiled) is refunded, so the lead may call again, up to ``tool_author_colead_refunds`` (ruling C3c) per session;
     after those, and for one likely to recur (a refusal, a model call that fails before the vendor,
     a budget spent without filing), it is counted, so the link's own caps bound the retries. The
     lead's text names the cause. ``None`` — raised as before — for an account-wide failure (ruling
@@ -2912,6 +2918,7 @@ def _colead_failure(
     from auto_research.agents.roles import ModelCallFailed, VerdictUnfiled
     from auto_research.models.providers._streaming import AttemptTimeout
     from auto_research.models.retry import is_transient_provider_error
+    from auto_research.sandbox.merge_flow import _cap
 
     if chain is None or not isinstance(exc, ModelCallFailed) or exc.account_wide:
         return None
@@ -2927,11 +2934,12 @@ def _colead_failure(
                          is_transient_provider_error(exc.cause, exc.provider)
                          and not isinstance(exc.cause, AttemptTimeout))
     refunded = int(getattr(session, "colead_refunds", 0) or 0)
-    if passing and refunded >= COLEAD_REFUNDS:
+    allowed = _cap("tool_author_colead_refunds", 3)
+    if passing and refunded >= allowed:
         return ToolOutcome(
             text=(
                 f"The co-lead review {what}. After "
-                f"{COLEAD_REFUNDS} such failures on this link were not counted, this call counts "
+                f"{allowed} such failures on this link were not counted, this call counts "
                 "against your budget, as will each further one. Nothing was committed. Say so in "
                 "your report if it recurs."
             ),

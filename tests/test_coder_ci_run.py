@@ -515,3 +515,430 @@ def test_a_cancel_kills_the_running_tests_and_the_close_returns_promptly(make_to
     assert closed_in < 30 and session._ci_running == 0
     assert [r["outcome"] for r in _results(recorder)] == ["stopped"]
     assert not pytest_running()
+
+
+# --------------------------------------------------------------------------- the run's stop reaches the pipeline
+# Module colead_shell, S7 2026-12-16: a gate's test runs blocked the run's event loop for minutes, so the human's
+# /stop was served only between two pytest runs and the stop's cleanup only after the gate; then a coder whose
+# session the teardown had not closed yet started a new CI run after the stop.
+
+_NAPPING_TEST = '''\
+def test_naps():
+    import time
+    time.sleep(%d)
+'''
+
+
+def _pytest_running(probe: str) -> bool:
+    import subprocess
+
+    return bool(subprocess.run(["pgrep", "-f", probe], capture_output=True, text=True).stdout.strip())
+
+
+@pytest.mark.slow
+def test_a_gate_test_run_leaves_the_event_loop_free_and_a_cancel_kills_it(make_toolkit, brief_store, tmp_path,
+                                                                           monkeypatch):
+    """Row ST1: while the CI pipeline runs a submission's tests (``AuthoringSession.run_gate_step``, the
+    gate the lead's ``submit_for_review`` runs), the run's event loop keeps turning (every other unit, the
+    UI socket and the human's commands are served there), and a cancel of the gate (the stop's cancel of
+    the run task) kills its pytest and ends the gate within a bound."""
+    import uuid
+
+    from tests.fixtures import toolkit as fixture
+    from tests.test_toolkit_contract import _add_band_totals
+
+    root, spec, session, server, recorder = _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store,
+                                                             data_set=False)
+    _add_band_totals(root)
+    probe = f"test_gate_nap_{uuid.uuid4().hex[:12]}"  # this cell's own pytest process, by its file name
+    (root / fixture.PKG_NAME / "tests" / f"{probe}.py").write_text(_NAPPING_TEST % 25, encoding="utf-8")
+
+    async def main() -> tuple[float, bool, float | None]:
+        loop = asyncio.get_running_loop()
+        gaps: list[float] = []
+
+        async def tick() -> None:
+            last = loop.time()
+            while True:
+                await asyncio.sleep(0.05)
+                now = loop.time()
+                gaps.append(now - last)
+                last = now
+
+        ticker = asyncio.create_task(tick())
+        gate = asyncio.create_task(session.run_gate_step())
+        deadline = time.monotonic() + 180
+        seen = False
+        while not gate.done() and time.monotonic() < deadline:
+            if _pytest_running(probe):
+                seen = True
+                break
+            await asyncio.sleep(0.2)
+        cancelled_in = None
+        if seen:
+            await asyncio.sleep(3)  # the loop keeps turning while the test naps
+            gate.cancel()
+            started = time.monotonic()
+            with pytest.raises(asyncio.CancelledError):
+                await gate
+            cancelled_in = time.monotonic() - started
+        else:
+            await gate
+        ticker.cancel()
+        await session.aclose()
+        return max(gaps), seen, cancelled_in
+
+    longest, seen, cancelled_in = asyncio.run(main())
+    assert seen, "the gate's pytest was never seen running from the event loop"
+    assert longest < 2.0, f"the event loop stood still {longest:.1f} s while the gate ran its tests"
+    assert cancelled_in is not None and cancelled_in < 30, cancelled_in
+    assert not _pytest_running(probe), "the gate's pytest outlived its cancel"
+
+
+def test_a_stop_halts_every_open_coding_session_at_its_request(tmp_path, monkeypatch):
+    """Row ST2 (§9.3.1: from a run's stop request nothing new starts): the human's ``/stop`` (production's
+    command) halts every open coding session at once, before the stop's own steps end: a CI run under way
+    stops, and a ``run_ci`` the coder calls after the stop runs nothing and is answered so, with no
+    ``coder.ci.start``. The stop's steps are held on an event (``RunControl.add_stop_step`` standing in for
+    a slow child close, as in ``tests/test_stop_gate.py``), so the window is open as long as the test holds
+    it; every outcome is decided by an event, the bound below is a hang guard only."""
+    from tests.invariants.drivers import open_run
+
+    state = _fake_tests_job(monkeypatch, lambda _n, runner: _until_stopped(runner))
+    recorder = _Recorder()
+    session, _ = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
+
+    async def go():
+        async with open_run(tmp_path / "run") as run:
+            run.control.authoring_sessions["analyst_lead/link1"] = session
+            release = asyncio.Event()
+
+            async def held_step():
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            under_way = asyncio.create_task(session.run_ci())
+            async with asyncio.timeout(60):
+                while state["active"] == 0:
+                    await asyncio.sleep(0.02)
+            await run.command("/stop")
+            try:
+                async with asyncio.timeout(30):  # a hang guard: the stop's step is still held here
+                    first = await under_way
+                after = await session.run_ci()
+                starts = sum(event == "coder.ci.start" for event, _ in recorder.events)
+            finally:
+                # Closed before the stop's held step is let go: the step's end cancels the run task,
+                # which here is this test's own (production's teardown closes it after that cancel).
+                run.control.authoring_sessions.pop("analyst_lead/link1", None)
+                await session.aclose()
+                release.set()
+            return first, after, starts
+
+    first, after, starts = asyncio.run(go())
+    assert "stopped" in first, first
+    assert after == "run_ci was not run: the run is stopping.", after
+    assert starts == 1 and len(state["calls"]) == 1, (starts, state["calls"])
+
+
+@pytest.mark.parametrize("runtime", ["claude-agent-sdk", "openai-codex"])
+def test_a_stop_interrupts_the_coders_turn_in_flight_and_starts_no_other(runtime, tmp_path, monkeypatch):
+    """§9.3.1 at the coder: the human's ``/stop`` interrupts the coding program's turn in flight at the
+    request (``AuthoringSession.halt`` → ``CodingPipeline.interrupt``: the vendor's own interrupt, so the
+    program makes no further model request in that turn), before the stop's steps end, and the coder is
+    sent no other turn. The vendor program is the live cells' fake (``tests.doubles.fake_coder``), its turn
+    held until it ends; the stop's step is held on an event, so the window stays open; every outcome is
+    decided by an event, the bound below is a hang guard only."""
+    from auto_research.models.types import RoleModelConfig
+    from tests.doubles import fake_coder
+    from tests.invariants.drivers import open_run
+    from tests.test_merge_flow import _direct_session, _git, _toolkit_repo
+
+    member = {"claude-agent-sdk": RoleModelConfig(name="c", provider="anthropic", model="claude-sonnet-5",
+                                                  harness="claude-agent-sdk"),
+              "openai-codex": RoleModelConfig(name="c", provider="openai", model="gpt-5.6-terra",
+                                              harness="openai-codex")}[runtime]
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    program = fake_coder(monkeypatch)
+    program.release.clear()  # the coder's turn runs until something ends it
+    repo = _toolkit_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "ai")
+    session = _direct_session(tmp_path, repo, coder=member, sdk_client_factory=None)
+
+    async def go():
+        async with open_run(tmp_path / "run") as run:
+            run.control.authoring_sessions["analyst_lead/link1"] = session
+            release = asyncio.Event()
+
+            async def held_step():
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            try:
+                async with asyncio.timeout(30):  # a hang guard
+                    session.start_drive("Build the tool the brief names.")
+                    while not program.reading.is_set():
+                        await asyncio.sleep(0.01)
+                    await run.command("/stop")
+                    while "interrupted" not in program.log:
+                        await asyncio.sleep(0.01)
+                    while session.drive_status == "working":
+                        await asyncio.sleep(0.01)
+                sent, status = list(program.sent), session.drive_status
+            finally:
+                run.control.authoring_sessions.pop("analyst_lead/link1", None)
+                await session.aclose()
+                program.release.set()
+                release.set()
+            return sent, status
+
+    sent, status = asyncio.run(go())
+    assert len(sent) == 1 and "Build the tool" in sent[0], sent
+    assert status != "working", status
+
+
+def test_after_a_halt_the_coders_tools_that_start_work_run_nothing(tmp_path, monkeypatch):
+    """A halted session (the run's stop, ``AuthoringSession.halt``) answers each escalation tool that
+    starts work "not run: the run is stopping", through the server the coder calls, and runs none."""
+    state = _fake_tests_job(monkeypatch, lambda _n, _r: _run(passed=True))
+    session, captured = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate)
+    server = captured["options"].mcp_servers["escalation"]
+    assert {"env_solve", "env_pin_wheels", "cand_env_activate", "run_ci"} <= _sdk_tool_names(server)
+
+    from mcp import types
+
+    arguments = {"env_solve": {"env_id": "demo", "specs": ["numpy"]},
+                 "env_pin_wheels": {"env_id": "demo", "requirements": ["numpy==2.0.0"]},
+                 "cand_env_activate": {"env_id": "demo"}, "run_ci": {}}
+    handler = server["instance"].request_handlers[types.CallToolRequest]
+
+    async def main() -> dict[str, str]:  # one loop, as a run's: the halt, the coder's calls, the close
+        from auto_research.run_control import RunControl
+
+        control = RunControl()
+        session.halt(control)
+        session.halt(control)  # idempotent
+        texts = {}
+        for name, args in arguments.items():
+            result = await handler(types.CallToolRequest(
+                method="tools/call", params=types.CallToolRequestParams(name=name, arguments=args)))
+            texts[name] = result.root.content[0].text
+        await session.aclose()
+        return texts
+
+    texts = asyncio.run(main())
+    assert texts == {name: f"{name} was not run: the run is stopping." for name in texts}, texts
+    assert state["calls"] == []
+
+
+@pytest.mark.slow
+def test_a_halt_ends_a_gate_under_way_and_records_no_verdict(make_toolkit, brief_store, tmp_path, monkeypatch):
+    """A gate under way when the run's stop halts its session (``RunControl.request_stop`` →
+    ``AuthoringSession.halt``): its pytest is killed and the gate ends within a bound, recording
+    ``gate.stopped`` and no verdict (no ``gate.result`` after the halt), its report failing on
+    ``last_gate``, the call ending cancelled as the stop's cancel ends it; the session's default gate is
+    production's ``gate.run_gate``."""
+    from auto_research.run_control import RunControl
+
+    import uuid
+
+    from tests.fixtures import toolkit as fixture
+    from tests.test_toolkit_contract import _add_band_totals
+
+    root, spec, session, server, recorder = _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store,
+                                                             data_set=False)
+    _add_band_totals(root)
+    probe = f"test_gate_nap_{uuid.uuid4().hex[:12]}"
+    (root / fixture.PKG_NAME / "tests" / f"{probe}.py").write_text(_NAPPING_TEST % 25, encoding="utf-8")
+
+    async def main():
+        gate = asyncio.create_task(session.run_gate_step())
+        deadline = time.monotonic() + 180
+        while not gate.done() and time.monotonic() < deadline and not _pytest_running(probe):
+            await asyncio.sleep(0.2)
+        seen = _pytest_running(probe)
+        at = len(recorder.events)
+        started = time.monotonic()
+        control = RunControl()
+        control.authoring_sessions["analyst_lead/link1"] = session
+        control.request_stop("human /stop")
+        await asyncio.wait({gate}, timeout=60)  # a hang guard
+        took = time.monotonic() - started
+        cancelled = gate.cancelled()
+        await session.aclose()
+        return seen, session.last_gate, recorder.events[at:], took, cancelled
+
+    seen, report, after, took, cancelled = asyncio.run(main())
+    assert cancelled, "the gate's call was answered instead of ending as the stop's cancel ends it"
+    assert seen, "the gate's pytest was never seen running"
+    assert not _pytest_running(probe), "the gate's pytest outlived the halt"
+    assert took < 20, took
+    assert not report.passed and "the run is stopping" in report.reason, report
+    assert [e for e, _ in after if e == "gate.result"] == [], after
+    assert [e for e, _ in after if e == "gate.stopped"] == ["gate.stopped"], after
+
+
+def test_a_stop_during_a_links_connect_starts_no_drive_and_sends_the_coder_nothing(tmp_path, monkeypatch):
+    """A /stop requested while a link's session connects (it is not yet among the run's open sessions,
+    so the stop cannot halt it): the link registers it halted and hands the coder nothing; a later
+    ``start_drive`` starts no task and the lead's ``message`` to the coder answers not run. The vendor
+    program is the fake coder (``tests.doubles.fake_coder``); the connect is held on an event."""
+    from auto_research.agents.react import execute_coder_message
+    from auto_research.agents.roles import _ChainDriver
+    from auto_research.run_control import RunControl
+    from tests.doubles import fake_coder
+    from tests.test_merge_flow import _direct_session, _git, _toolkit_repo
+
+    program = fake_coder(monkeypatch)
+    repo = _toolkit_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "ai")
+
+    class HeldMonitor:
+        def __init__(self) -> None:
+            self.events: list[str] = []
+            self.connecting = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def record(self, _team, event, **_kw):
+            self.events.append(event)
+            if event == "coder.session_start":
+                self.connecting.set()
+                await self.release.wait()
+
+    control = RunControl()
+
+    class Lead:
+        run_control, agent_key = control, "analyst_lead"
+
+        async def _record(self, *_a, **_k):
+            return None
+
+    async def main():
+        monitor = HeldMonitor()
+        session = _direct_session(tmp_path, repo, sdk_client_factory=None, monitor=monitor)
+        driver = _ChainDriver(lead=Lead())
+
+        async def build(_spec):
+            return session
+
+        driver._build_session = build
+        opening = asyncio.create_task(driver._open(session.tool_spec))
+        async with asyncio.timeout(30):  # a hang guard
+            await monitor.connecting.wait()
+            control.request_stop("human /stop")
+            monitor.release.set()
+            opened = await opening
+        session.start_drive("Build it.")
+        told = await execute_coder_message(session, "Build it.")
+        status, task = session.drive_status, session._drive_task
+        await session.aclose()
+        return opened is session, list(control.authoring_sessions.values()) == [session], status, task, told
+
+    is_session, registered, status, task, told = asyncio.run(main())
+    assert is_session and registered
+    assert task is None and status == "idle", (task, status)
+    assert told.is_error and told.text == "message was not run: the run is stopping.", told
+    assert program.sent == [] and program.starts == 0, (program.sent, program.starts)
+
+
+def test_a_halt_while_run_ci_reads_the_brief_starts_no_run(tmp_path, monkeypatch):
+    """The session halts while ``run_ci`` records its read of the brief (its one await before a run
+    starts): the call answers not run and records neither ``coder.ci.start`` nor a result."""
+    from auto_research.agents.react import BriefReport
+    from auto_research.run_control import RunControl
+
+    state = _fake_tests_job(monkeypatch, lambda _n, _r: _run(passed=True))
+    holder: dict = {}
+
+    class HaltingMonitor(_Recorder):  # the ledger: the stop lands while it records the read
+        async def record(self, team, event, **kw):
+            await super().record(team, event, **kw)
+            if event == "coder.toolspec.read":
+                holder["session"].halt(RunControl())
+
+    recorder = HaltingMonitor()
+    session, _ = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
+    holder["session"] = session
+    session.brief = BriefReport(id="brief1", value=session.tool_spec)  # bound, as a link binds its brief
+
+    async def main() -> str:
+        text = await session.run_ci()
+        await session.aclose()
+        return text
+
+    text = asyncio.run(main())
+    assert text == "run_ci was not run: the run is stopping.", text
+    assert [e for e, _ in recorder.events if e.startswith("coder.ci.")] == [] and state["calls"] == []
+
+
+def test_a_stop_during_a_submits_gate_ends_the_leads_call_uncharged(tmp_path, monkeypatch):
+    """§9.7 Resume ("a submission in flight is not charged") at the run's stop: the human's ``/stop``
+    (production's command) lands while the lead's ``submit_for_review`` (production's drive tool,
+    ``units.pipeline.session_tools``) has its gate under way. The halt stops the gate (``gate.stopped``,
+    no ``gate.result``), and the lead's call ends as the stop's cancel ends it: it holds at the run's stop
+    until the stop's steps end, then the run task's cancel lands. It is not answered (no "CI PIPELINE
+    FAILED"), no ``pipeline.link.counts`` is written and the submission is not counted. The gate stands in
+    for the CI pipeline's runs, which a halt stops (``CiStopped``); the stop's step is held on an event, as
+    in ``tests/test_stop_gate.py``; the bounds below are hang guards only."""
+    from auto_research.sandbox.gate import CiStopped
+    from auto_research.units.pipeline import COUNTS_EVENT, session_tools
+    from tests.invariants.drivers import open_run
+
+    holder: dict = {}
+
+    async def gate_until_stopped(_worktree, _spec):
+        holder["gate"].set()
+        while not holder["session"]._halted:
+            await asyncio.sleep(0.01)
+        raise CiStopped("the CI pipeline's runs were stopped")
+
+    recorder = _Recorder()
+    session, _ = _session(tmp_path, monkeypatch, run_gate=gate_until_stopped, monitor=recorder)
+    holder["session"] = session
+    submit = next(run for tool, run in session_tools(lambda: session) if tool["name"] == "submit_for_review")
+
+    async def go():
+        holder["gate"] = asyncio.Event()
+        async with open_run(tmp_path / "run") as run:
+            run.control.authoring_sessions["analyst_lead/link1"] = session
+            release = asyncio.Event()
+
+            async def held_step():
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            seen: dict = {}
+
+            async def stop_at_the_gate():
+                async with asyncio.timeout(30):
+                    await holder["gate"].wait()
+                    await run.command("/stop")
+                    while not any(event == "gate.stopped" for event, _ in recorder.events):
+                        await asyncio.sleep(0.01)
+                    await asyncio.sleep(0.1)  # the call, still held at the stop while its step runs
+                seen["held"] = "ended" not in holder  # the call still holds while the stop's step runs
+                release.set()
+
+            watcher = asyncio.ensure_future(stop_at_the_gate())
+            answered = None
+            try:
+                answered = await submit({})
+                holder["ended"] = True
+                await asyncio.sleep(30)  # an answered call: the stop's cancel still lands in the run task
+            except asyncio.CancelledError:
+                holder["ended"] = True
+            try:
+                await watcher
+            except asyncio.CancelledError:  # the stop's cancel, landing after a call that did not hold
+                pass
+            run.control.authoring_sessions.pop("analyst_lead/link1", None)
+            await session.aclose()
+            return answered, seen
+
+    answered, seen = asyncio.run(go())
+    events = [event for event, _ in recorder.events]
+    assert answered is None, answered.text
+    assert seen["held"], "the call ended before the stop's steps did"
+    assert COUNTS_EVENT not in events, events
+    assert session.submits_used == 0, session.submits_used
+    assert "gate.stopped" in events and "gate.result" not in events, events

@@ -295,6 +295,64 @@ def test_a_seats_close_that_will_not_finish_is_bounded_by_the_stop(monkeypatch):
         {"instance": "helper", "what": "processes"}]
 
 
+def test_a_second_run_close_waits_for_a_childs_close_under_way_and_never_cancels_it_again(monkeypatch):
+    """Row ST4 (S7 2026-12-16: ``spawn.close_timeout`` then ``spawn.close_error CancelledError()`` for an idle
+    child at the run's stop): the run's stop closes the spawn registry twice (the stop's own step, then the
+    cleanup's first step, ``graph.runtime``). A child whose close outlasts ``child_close_timeout_s`` is
+    recorded once as a timeout; the second close cancels it no more, so its processes' close (the REPL's
+    shutdown, here a slow one) runs to its end and no ``spawn.close_error`` is recorded."""
+    from types import SimpleNamespace
+
+    from auto_research import env
+    from auto_research.units.spawn import Child, Spawner
+    from tests.test_subtree_stop import _registry
+
+    timeouts = env.runtime_timeouts()
+    monkeypatch.setattr(env, "runtime_timeouts", lambda: timeouts._replace(child_close_s=0.2))
+    rows: list = []
+    closed: list = []
+
+    class Monitor:
+        async def record(self, team, event, *, level, actor, summary, data):
+            rows.append({"event": event, "actor": actor, "data": data})
+
+        def record_now(self, team, event, *, level, actor, summary, data):
+            rows.append({"event": event, "actor": actor, "data": data})
+
+    class SlowRepl:  # a REPL whose process takes a second to exit
+        async def shutdown(self):
+            await asyncio.sleep(1.0)
+            closed.append("repl")
+
+    class Processes:
+        async def shutdown(self):
+            closed.append("processes")
+
+    async def go():
+        spawner = Spawner(_registry(), context=SimpleNamespace(run_id=None, run_control=None, monitor=Monitor(),
+                                                               router=None))
+        child = spawner.children["kid"] = Child(instance="kid", parent="lead", definition="reviewer",
+                                                source="kid", status="idle")
+        context = SimpleNamespace(sandboxes=[SlowRepl()], processes=Processes())
+
+        async def life():  # an idle child's run task: it closes what it started when cancelled (``_life``)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await spawner._close_processes(child, context)
+
+        child.task = asyncio.create_task(life())
+        await asyncio.sleep(0)
+        await spawner.close()  # the stop's own step: the close outlasts its bound
+        await spawner.close()  # the cleanup's first step
+        await asyncio.wait({child.task}, timeout=5)
+
+    asyncio.run(go())
+    assert [r["data"] for r in rows if r["event"] == "spawn.close_error"] == [], rows
+    assert [r["actor"] for r in rows if r["event"] == "spawn.close_timeout"] == ["kid"], rows
+    assert closed == ["repl", "processes"], closed
+
+
 @pytest.mark.slow
 @needs_bwrap
 def test_closing_one_unit_closes_its_repl_shell_opener_and_tmp_and_leaves_the_others(host, tmp_path):
