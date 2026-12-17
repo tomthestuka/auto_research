@@ -2726,7 +2726,8 @@ says otherwise.
   `CLAUDE_CODE_OAUTH_TOKEN`); both coder backends start from `models.logins.resolve_credential` (Claude:
   the token, no key; Codex: an `auth.json` copy, forced ChatGPT login, no API-key login, written back at
   `stop`; `preferred_auth_method`, ignored by Codex 0.171, removed); `coder.session_start` names
-  `credential` and `billed`.
+  `credential` and `billed`, and (row H1) `runtime`, the pipeline the coder member selected (`RoleModelConfig.runtime`,
+  handed by `build_authoring_session` as `AuthoringSession(coder_runtime=)`; absent for a session built with no member).
 - 2026-12-05 — Row AUTH review fixes: `jail.coder_policy` binds no `~/.claude/.credentials.json` (R5); both coder backends call `models.logins.refuse_login` on the login's own refusal signals, so the next session resolves the key, with no mid-turn failover (R8); the Codex coder retires its `auth.json` copy at `stop` and a leftover one before seeding (`models.logins.retire_codex_copy`, #8, #9).
 - 2026-12-07 — Row L (module ui_runtime): `merge_flow`'s `coder.ask_human`, `coder.ask_human.answer` and
   `coder.ask_human.unattended` lines record the query's `query_id` (the UI answers a coding agent's question by id;
@@ -2769,3 +2770,4 @@ says otherwise.
 - 2026-12-16 — Row R2 (module ui_launch_nav): both coder harnesses book their spend with `coder.events.link_of(self._monitor)`, so a coder's `cost.call` carries `group` and `link` (the link's `coder.session_start` values).
 - 2026-12-17 — Row R3 (module ui_launch_nav): both coder harnesses record the call's `id` on `coder.tool_use` and Claude's
   `coder.tool_result` records `tool_use_id`; additive, no `LEDGER_FORMAT` bump (the UI fold joins by them).
+- 2026-12-17 — Row H1 (module ui_harness): `coder.session_start` carries `runtime`, the pipeline the coder member selected (`AuthoringSession(coder_runtime=)`, set by `build_authoring_session`); additive, no `LEDGER_FORMAT` bump.

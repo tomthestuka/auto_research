@@ -210,7 +210,7 @@ further (`units.seats`).
   `unit.seat` how `spawned`), its role class (`agents.roles.UNIT_CLASSES`, the one lookup), its
   parent pointer (`Unit.parent_instance`) and receipt source (`Unit.instance_source`: its name; starting
   units unchanged), `run_on_seat`, `wiring.wire_unit(child, name, context)`, its own spawn right,
-  `unit.spawn` with parent, call (`call_segment` of the call's id) and `model` (its seat file's, row 6a M; the
+  `unit.spawn` with parent, call (`call_segment` of the call's id) `model` (its seat file's, row 6a M) and `runtime` (`runtime_name` of the unit, row H1; the
   seat file holds the choice, so a resume runs the child on it); its first brief handed through the
   one transport (`Spawner.brief`, key `brief/1`, below). All of this runs in the child's own task, which
   owns its life: wired over processes of its own (`dataclasses.replace(context,
@@ -1376,7 +1376,7 @@ team: the run-only definition `colead` (`config/units/colead.yaml`: model role `
   back at a reopen (written then when it never was), recorded on the instance table as the holder's member (`Run.open_member`, kind
   `member`: in `subtree` and `teardown_order`, counted in no cap; `spawned_instances` skips its
   `unit.spawn`, so a resume never wires it as a child), opened on the ledger (`unit.spawn` with
-  `parent` the holder, `call` the group's segment, `model`). Off the channel (no router), so no
+  `parent` the holder, `call` the group's segment, `model`, `runtime`). Off the channel (no router), so no
   `list_peers` names it. It ends with its link (`Chain._end_colead`: `unit.end` "its link closed", "its
   link did not open", or "stopped by <parent>" first in a stopped holder's close, before the group's end).
 - **Each review a fresh keyed turn** `review/<k>` (`LinkReviews.__call__`, the session's `ReviewHook`;
@@ -2321,3 +2321,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Module colead_shell, review of ST2: `Chain._open` halts a session registered while the run is ending and starts no drive (a stop requested during its connect).
 - 2026-12-16 — Module colead_shell, stop join fix: `Chain._open` halts a late-registered session with the run's control (`AuthoringSession.halt(control)`); a submit whose gate the halt ends raises `CancelledError`, so `record_counts` writes nothing for it.
 - 2026-12-16 — Row R1 (module ui_launch_nav): `unit.turn.start` names its `runtime` (`units.runtime.runtime_name`, the name `driver_for` wires the driver from), so the agent map reads a unit's runtime from the record; additive, no `LEDGER_FORMAT` bump (every reader of the line reads named keys; `TurnRecord.start` keeps the whole dict).
+- 2026-12-17 — Row H1 (module ui_harness): the spawner's child opener and `open_link_colead` pass `runtime=runtime_name(unit)` to `open_instance`; every `unit.spawn` names the harness, at launch, spawn and resume.

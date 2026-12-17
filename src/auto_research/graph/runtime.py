@@ -1097,12 +1097,15 @@ async def open_unit_instances(seats: Sequence[Any], monitor: Any) -> None:
     opener = getattr(monitor, "open_instance", None)
     if opener is None:
         return
+    from auto_research.units.runtime import runtime_name
+
     for seat in seats:
         key = getattr(seat, "agent_key", None)
         definition = getattr(getattr(seat, "definition", None), "name", None)
         if key and isinstance(definition, str):
             parent = getattr(seat, "parent_instance", None)
-            await opener(key, definition=definition, **({"parent": parent} if parent else {}))
+            await opener(key, definition=definition, runtime=runtime_name(seat),
+                         **({"parent": parent} if parent else {}))
 
 
 async def close_unit_instances(monitor: Any, reason: str, spawner: Any = None) -> None:

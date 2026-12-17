@@ -443,12 +443,13 @@ class RunMonitor:
 
     async def open_instance(
         self, name: str, *, definition: str, parent: str | None = None, call: str | None = None,
-        model: str | None = None,
+        model: str | None = None, runtime: str | None = None,
     ) -> UnitIdentity:
         """Open the unit instance ``name`` on the ledger (``unit.spawn``): from here on every event
         whose ``actor`` is ``name`` carries its identity. ``parent`` and ``call``: the instance that
         spawned it and the call that did; a starting unit has neither (depth 0). ``model``: the model a
-        spawned unit runs on, as its seat file names it (row 6a M), recorded when given. Opening a name
+        spawned unit runs on, as its seat file names it (row 6a M), and ``runtime``: the agent harness the unit
+        runs on (``units.runtime.runtime_name``, row H1), each recorded when given. Opening a name
         already open records nothing and returns its identity; so does opening a name a parent's stop
         ended (its ``unit.stop`` line, written by this monitor or read back from its ledger; main's ruling
         Q4, row S5): a stopped instance is never opened again."""
@@ -466,7 +467,8 @@ class RunMonitor:
             "run", "unit.spawn", level=3, actor=name,
             summary=f"{name} opened ({definition})",
             data={"instance": identity.instance, "definition": definition, "parent": parent, "call": call,
-                  **({"model": model} if model is not None else {})},
+                  **({"model": model} if model is not None else {}),
+                  **({"runtime": runtime} if runtime is not None else {})},
         )
         return identity
 

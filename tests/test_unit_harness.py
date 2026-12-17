@@ -17,8 +17,6 @@ import asyncio
 
 import pytest
 
-H1 = pytest.mark.xfail(strict=True, reason="row H1 of ui_harness: unit.spawn and coder.session_start name the harness")
-
 
 def _spawned(rows: list[dict]) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
@@ -28,7 +26,6 @@ def _spawned(rows: list[dict]) -> dict[str, list[dict]]:
     return out
 
 
-@H1
 @pytest.mark.parametrize("leg", ["auto_research", "scripted"])
 def test_h1_each_starting_seats_spawn_line_names_the_harness_its_driver_runs(leg, tmp_path):
     """On the own-loop leg every team seat runs on ``auto_research``; on the session leg on ``scripted`` (the
@@ -52,7 +49,6 @@ def test_h1_each_starting_seats_spawn_line_names_the_harness_its_driver_runs(leg
         isinstance(d.get("runtime"), str) and d["runtime"] for d in spawned["overseer"]), spawned["overseer"]
 
 
-@H1
 def test_h1_a_coleads_spawn_line_names_its_harness_and_the_coders_session_start_its_pipeline(tmp_path):
     """One approved coding link through production's pipeline: the co-lead's ``unit.spawn`` names the runtime its
     member runs (``auto_research``), and the coder's ``coder.session_start`` names the pipeline its member selected
@@ -68,7 +64,6 @@ def test_h1_a_coleads_spawn_line_names_its_harness_and_the_coders_session_start_
     assert starts and [d.get("runtime") for d in starts] == ["claude-agent-sdk"] * len(starts), starts
 
 
-@H1
 @pytest.mark.parametrize("runtime", ["claude-agent-sdk", "openai-codex"])
 def test_h1_the_coders_session_start_names_the_pipeline_its_member_selected(runtime, tmp_path, monkeypatch):
     """An authoring session built as production builds it for a member on each pipeline: ``connect`` records
@@ -84,7 +79,6 @@ def test_h1_the_coders_session_start_names_the_pipeline_its_member_selected(runt
     assert start["data"].get("runtime") == runtime, start["data"]
 
 
-@H1
 @pytest.mark.slow
 def test_h1_a_spawned_child_and_every_reopen_at_a_resume_name_the_harness(tmp_path, monkeypatch):
     """A child spawned on a chosen member, the run stopped and resumed (``run_research``): the child's and the

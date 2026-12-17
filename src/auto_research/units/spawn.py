@@ -100,6 +100,7 @@ from auto_research.harness.tools import ToolOutcome
 from auto_research.schemas.topology import NAME_MAX, NAME_RULE, RESERVED_NAMES, instance_name
 from auto_research.units.run import (STOP_KEY, TURN_FAILED, TURN_FILED, TURN_NOT_RUN, UNIT_STOP, ChildTurn, Run,
                                      SpawnRefused, child_turns)
+from auto_research.units.runtime import runtime_name
 
 #: The keys of a child's briefs (row 6a N): ``brief/<n>``, the spawn's ``brief/1`` (``spawn.task``'s
 #: ``key``; the report's inbox id ``report/<child>/<key>``).
@@ -1805,7 +1806,7 @@ class Spawner:
         opener = getattr(context.monitor, "open_instance", None)
         if opener is not None:
             await opener(child.instance, definition=definition.name, parent=child.parent, call=call,
-                         model=seat.definition.model)
+                         model=seat.definition.model, runtime=runtime_name(unit))
         return unit
 
     async def _close_processes(self, child: Child, context: Any) -> None:
