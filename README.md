@@ -24,38 +24,44 @@ to the stored files behind it.
 
 ## A real run
 
-The question, as typed into the browser:
+The question, as typed into the browser (a colleague's name replaced):
 
-> hey, look at this idea from Henric: measure PA vs energy for the BH X-ray binaries, and use how much the PA is
-> allowed to rotate across energy (Faraday rotation) to get a limit on the line-of-sight integral of n B_parallel.
+> hey, look at this idea from [a colleague]: measure PA vs energy for the BH X-ray binaries, and use how much the PA
+> is allowed to rotate across energy (Faraday rotation) to get a limit on the line-of-sight integral of n B_parallel.
 > we know tau, so turn that into a limit on B. probably do soft-state and hard-state observations separately.
 > related paper: https://iopscience.iop.org/article/10.3847/2041-8213/ae3d37
+
+PA is the X-ray polarization angle, measured by NASA's IXPE polarimetry satellite; Faraday rotation in a magnetized
+plasma turns it by RM·λ², where λ is the photon wavelength and RM, the rotation measure, is proportional to the
+integral of electron density times the field along the line of sight; τ is the plasma's Thomson optical depth.
 
 <p align="center">
   <img alt="The run in the browser: the reviewer at the top, the coordinating analyst and the librarian below it, then coding links with their reviewers under them; the coordinating analyst's panel is open beside the map." src="docs/assets/run-team.png" width="880">
 </p>
 
 **What the team did.** The librarian read ten papers, among them the cited one and the published IXPE measurements
-of Cyg X-1. The coordinating analyst started three analysts: one fetched two soft-state IXPE observations of Cyg X-1
-from the HEASARC archive into the store, one analysed the hard-state observation, and one the two soft-state
-observations. It also opened ten coding links. Nine ended in a commit on the toolkit's working branch: six new tools
-(a background-subtracted polarization cube in energy bands, a fit of the Faraday law PA(E) = PA∞ + RM·λ², the
-conversion from rotation measure to a field limit, the relativistic suppression of the Faraday coefficient, the
-rotation equivalent to a rotation measure, and the PA and PD plot) and three fixes to the archive download tool.
+of the black-hole binary Cyg X-1. The coordinating analyst started three analysts: one fetched two soft-state IXPE
+observations of Cyg X-1 from NASA's HEASARC archive into the store, one analysed the hard-state observation, and one
+the two soft-state observations. It also opened ten coding links. Nine ended in a commit on the toolkit's working
+branch: six new tools (a background-subtracted polarization cube in energy bands, a fit of the Faraday law
+PA(E) = PA∞ + RM·λ², the conversion from rotation measure to a field limit, the relativistic suppression of the
+Faraday coefficient, the rotation equivalent to a rotation measure, and the plot of PA and polarization degree
+against energy) and three fixes to the archive download tool.
 
-**What the reviewers caught.** The tenth link, the first Faraday fit, never landed. Its reviewer, an OpenAI model
-reading code a DeepSeek model wrote, rejected it three times. In one rejection it showed that the default angle
-unwrapping turned five noisy, nearly constant angles into RM = -2.441×10²⁰ rad m⁻², with a 713σ difference between
-the band's ends, where the fit without unwrapping gave -2.82×10¹⁷ ± 2.92×10¹⁷ rad m⁻². The coordinating analyst briefed a new link with unwrapping off by
-default, and that fit is the one the report uses.
+**What the reviewers caught.** Link 2, the first Faraday fit, never landed. Its reviewer, an OpenAI model reading
+code a DeepSeek model wrote, rejected it three times. An angle is only defined modulo 180°, and the fit "unwrapped"
+the angles by shifting bands by multiples of 180°. In one rejection the reviewer showed that this default turned five
+noisy, nearly constant angles into RM = -2.441×10²⁰ rad m⁻², with a 713σ difference between the band's ends, where
+the fit without unwrapping gave -2.82×10¹⁷ ± 2.92×10¹⁷ rad m⁻². The coordinating analyst briefed a new link with
+unwrapping off by default, and that fit is the one the report uses.
 
 <p align="center">
   <img alt="A coding link's panel: the Faraday-fit link, closed, its reviewer's rejections listed per submission with the failing case and the fix it asks for." src="docs/assets/run-coding-link.png" width="880">
 </p>
 
 **The result.** In all three observations the polarization angle is consistent with constant across 2 to 8 keV,
-so the report gives upper limits. For the hard state, |RM| < 8.43×10¹⁷ rad m⁻² at 90% confidence, an allowed rotation of 17.4°
-across the band. With the electron column fixed by the optical depth τ and the hot-plasma suppression applied, the
+so the report gives upper limits. For the hard state, |RM| < 8.43×10¹⁷ rad m⁻² at 90% confidence, an allowed
+rotation of 17.4° across the band. With the electron column fixed by τ and the hot-plasma suppression applied, the
 line-of-sight field is B∥ < 1.45×10⁶ to 2.24×10⁶ G over the literature range of τ and coronal temperature. The two
 soft-state observations give B∥ < 2.72×10⁶ G and 3.95×10⁶ G at τ = 1. The report compares these with the cited
 paper's predictions and lists its own limits: component mixing can mimic the same angle drift, and only a coherent
@@ -70,10 +76,10 @@ field along the line of sight is constrained.
 </p>
 
 **Time, cost and the person's part.** The run took 7 h 41 min of running time, in two legs around one stop, and
-$135.16 at list prices, most of it the coordinating analyst ($76.24, its coders included) and the reviewer ($26.22). The person running
-it stopped it once and resumed it 4 h 36 min later, asked the coordinating analyst through four steering messages
-how it reached the archive and why it built new tools rather than reuse old ones, and, when the analyst asked,
-cleared a failure flag on two stored downloads.
+$135.16 at list prices, most of it the coordinating analyst ($76.24, its coders included) and the reviewer
+($26.22). The person running it stopped it once and resumed it 4 h 36 min later. They sent the coordinating analyst
+four steering messages on two questions: how it reached the archive, and why it built new tools rather than reuse
+existing code. When the analyst asked, they cleared a failure flag on two stored downloads.
 
 ## Follow a number back to the data
 
@@ -88,7 +94,7 @@ Every value the report cites sits in a box, and code decides the box from the re
 
 A number an agent only typed stays plain text. It gets no box, and nothing in the report rests on it.
 
-<img align="right" alt="The popover of the hard-state field limit, 1.45×10⁶ G: the tool that computed it, the earlier calls whose results it took, and the store objects at the end of the chain, each with its version and sha256." src="docs/assets/run-follow-back.png" width="380">
+<img align="right" alt="The popover of the hard-state field limit, 1.45×10⁶ G: the tool that computed it, the earlier calls whose results it took, and the first store objects at the end of the chain, each with its version and sha256." src="docs/assets/run-follow-back.png" width="380">
 
 Tap a box and the report shows where the value came from, newest step first. The hard-state limit
 B∥ < 1.45×10⁶ G unrolls like this:
@@ -153,7 +159,7 @@ or resume, a report, any agent, the theme. Closing the browser leaves the run ru
   Agents can start helpers when the work calls for it; an overseer checks that each new helper is worth starting.
   You can reply to the report to steer the next round.
 - **The system keeps the record, not the agents.** Each agent works in its own sandbox and reaches the tools through
-  one checked door, which records what every call read and produced. An agent's only way out is filing its report,
+  one checked interface, which records what every call read and produced. An agent's only way out is filing its report,
   and the report is accepted only if every evidence value's chain reaches the data store.
 - **The team writes the tools it lacks.** A coding agent writes a missing tool on a branch. Its tests run, a
   reviewer from a different AI company reads it, and it waits for you to merge it. The agents can never change
