@@ -31,7 +31,7 @@ The question, as typed into the browser (a colleague's name replaced):
 > we know tau, so turn that into a limit on B. probably do soft-state and hard-state observations separately.
 > related paper: https://iopscience.iop.org/article/10.3847/2041-8213/ae3d37
 
-PA is the X-ray polarization angle, measured by NASA's IXPE polarimetry satellite; Faraday rotation in a magnetized
+PA is the X-ray polarization angle, measured by NASA's Imaging X-ray Polarimetry Explorer (IXPE); Faraday rotation in a magnetized
 plasma turns it by RM·λ², where λ is the photon wavelength and RM, the rotation measure, is proportional to the
 integral of electron density times the field along the line of sight; τ is the plasma's Thomson optical depth.
 
@@ -41,7 +41,7 @@ integral of electron density times the field along the line of sight; τ is the 
 
 **What the team did.** The librarian read ten papers, among them the cited one and the published IXPE measurements
 of the black-hole binary Cyg X-1. The coordinating analyst started three analysts: one fetched two soft-state IXPE
-observations of Cyg X-1 from NASA's HEASARC archive into the store, one analysed the hard-state observation, and one
+observations of Cyg X-1 from NASA's high-energy astrophysics archive (HEASARC) into the store, one analysed the hard-state observation, and one
 the two soft-state observations. It also opened ten coding links. Nine ended in a commit on the toolkit's working
 branch: six new tools (a background-subtracted polarization cube in energy bands, a fit of the Faraday law
 PA(E) = PA∞ + RM·λ², the conversion from rotation measure to a field limit, the relativistic suppression of the
