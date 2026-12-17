@@ -136,7 +136,9 @@ describe('row M2 — the panel names the model the run recorded', () => {
     await waitFor(() => expect(p).toHaveTextContent('analyst/m · claude-opus-5'))
   })
 
-  test('M2 Details lists the provider and model, the member and the runtime; "not recorded" when the run has none', async () => {
+  // the harness beside the model string (module ui_harness row H3) is pinned in Harness.test.tsx, which retired
+  // this test's separate "Runtime" row
+  test('M2 Details lists the provider and model and the member', async () => {
     const { user, conn } = await openRun('/runs/r-live?unit=a1')
     conn.send('unit', 200, recorded)
     const p = await panel('a1')
@@ -144,9 +146,6 @@ describe('row M2 — the panel names the model the run recorded', () => {
     const details = within(p).getByRole('tabpanel')
     await waitFor(() => expect(details).toHaveTextContent(/Model\s*anthropic · claude-opus-5/))
     expect(details).toHaveTextContent(/Member\s*analyst\/m/)
-    expect(details).toHaveTextContent(/Runtime\s*auto_research/)
-    conn.send('unit', 201, { ...recorded, runtime: null })
-    await waitFor(() => expect(details).toHaveTextContent(/Runtime\s*not recorded/))
   })
 })
 

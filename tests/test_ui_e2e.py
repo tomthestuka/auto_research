@@ -206,6 +206,36 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
 
 
+
+@pytest.mark.xfail(strict=True, reason="rows H1, H3 and H4 of ui_harness: the run map reads top to bottom, and an "
+                                       "agent's Details name its harness with its model string")
+def test_the_run_map_reads_top_to_bottom_and_an_agents_details_name_its_harness(tmp_path, monkeypatch, browser):
+    """Module ui_harness (``tmp_plan_module_ui_harness.md``) on the ``ui_watch`` run: the spawned ``ui_worker`` sits
+    below the root that spawned it, as on the new-run map; with its panel open every node stays clear of it; its
+    Details "Model" row ends with the harness its spawn line named (the scenario's units run on ``auto_research``),
+    and no row is named "Runtime"."""
+    from tests.ui_e2e import site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_watch")
+    run_id = crew.launch(QUESTION)
+    with site(crew) as ui:
+        page = ui.open(browser, f"/runs/{run_id}")
+        expect(_node(page, "ui_worker")).to_be_visible(timeout=60_000)
+        expect(_edge(page, "reviewer", "ui_worker")).to_have_count(1)
+        page.wait_for_timeout(1_000)  # the map refits once the new node is placed
+        root, child = _node(page, "reviewer").bounding_box(), _node(page, "ui_worker").bounding_box()
+        assert root and child and child["y"] >= root["y"] + root["height"], (root, child)
+
+        _node(page, "ui_worker").click()
+        session = page.get_by_role("region", name="Session ui_worker")
+        expect(session).to_be_visible()
+        _clear_of_the_panel(page, session, 1280)
+        session.get_by_role("tab", name="Details").click()
+        model = session.locator("dt", has_text=re.compile(r"^Model$")).locator("xpath=following-sibling::dd[1]")
+        expect(model).to_have_text(re.compile(r"\S · auto_research$"), timeout=60_000)
+        expect(session.locator("dt", has_text=re.compile(r"^Runtime$"))).to_have_count(0)
+
 # ── stop, resume ────────────────────────────────────────────────────────────────────────────
 
 
