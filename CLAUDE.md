@@ -49,7 +49,7 @@ research request, searches the literature, runs analyses and reviews the results
   grant, briefs the **coding pipeline**, which authors a new tool through a gated, branch-only flow.
 
 **Phases 1–2 — done:** an end-to-end skeleton, then tool authoring and provenance at every role edge. **Phase 3 —
-active: generalize the MTA unit.** Every role is one unit, the **Minimal Trustable Agent**: a toolkit, inputs, a
+closed 2026-12-17: generalize the MTA unit** (step 7, a real run, finished; Phase 4 is defined next by the user). Every role is one unit, the **Minimal Trustable Agent**: a toolkit, inputs, a
 quick channel, and one report written in its loop that leaves only through `turn_end`'s validator, every cited value
 bound to a runtime-minted receipt and shown in the box the runtime draws. Phase 3 makes the unit **one configurable thing** (per unit: toolkit roots; sandbox,
 execution backend and environments; whether it may spawn a unit or the coding pipeline); the roles become

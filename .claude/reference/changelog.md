@@ -416,3 +416,8 @@ periods, one clause per ruling; detail in git history.
   generation up to it (main's rulings A1, B1); a claim does not outlive the call that opened it, given up at each
   call's open and close (main's F1 ruling, row G3); the live catalog upgrades at the next store start (dry run on a
   copy: S7's products clean at generation 3, the human's clears kept).
+- 2026-12-17 — **Phase 3 closed** (user ruling): step 7 ran for real from the UI (run 4985c8ca…, finished, $135.16)
+  and its results rebuilt the README (a real value followed back to the store; the request described, never quoted:
+  user ruling). Closing modules: ui_harness, dev_small, ui_dock, report_marks, stage_retry, flag_generation, announce;
+  main green (full 6258 passed, 3 known; oracle 487). Research for Phase 4 in logs/dev/research/ (agent_discipline,
+  background_calls, step7_audit). Phase 4 is the user's to define; CLAUDE.md is archived as CLAUDE_p3.md then.
