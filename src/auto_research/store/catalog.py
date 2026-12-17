@@ -33,11 +33,12 @@ from psycopg.types.json import Jsonb
 from tenacity import AsyncRetrying, Retrying, retry_if_exception_type, stop_after_delay, wait_exponential_jitter
 
 #: The schema version this code reads and writes; :func:`check_schema` refuses any other.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 #: Version 1, then each later version's upgrade in order (``catalog_<n>.sql``): a fresh install runs
 #: them all, an older catalog the upgrades past its version, in one transaction.
 SCHEMA_SQL = Path(__file__).with_name("catalog.sql")
-UPGRADES = {2: Path(__file__).with_name("catalog_2.sql"), 3: Path(__file__).with_name("catalog_3.sql")}
+UPGRADES = {2: Path(__file__).with_name("catalog_2.sql"), 3: Path(__file__).with_name("catalog_3.sql"),
+            4: Path(__file__).with_name("catalog_4.sql")}
 #: The classes a login role may join. ``owner`` is the human's and is never issued.
 ROLE_CLASSES = ("reader", "producer", "reconciler")
 CATALOG_ROLES = ("owner", *ROLE_CLASSES)
@@ -364,10 +365,12 @@ async def move_current(conn: psycopg.AsyncConnection, bucket: str, kind: str, su
                        (bucket, kind, subject, recipe_hash, expected_seq, reason))
 
 
-async def stamp_flags(conn: psycopg.AsyncConnection, recipe_hash: str, flags: list[str], receipt: str) -> int:
-    """``catalog.stamp_flags``: the flags of call receipt ``receipt`` on a product it committed; how
-    many were new for (product, receipt)."""
-    return await _call(conn, "SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, list(flags), receipt))
+async def stamp_flags(conn: psycopg.AsyncConnection, recipe_hash: str, flags: list[str], receipt: str,
+                      generation: int) -> int:
+    """``catalog.stamp_flags``: the flags of call receipt ``receipt`` on production ``generation`` of a
+    product it claimed or committed; how many were new for (product, generation, receipt)."""
+    return await _call(conn, "SELECT catalog.stamp_flags(%s, %s, %s, %s)",
+                       (recipe_hash, list(flags), receipt, generation))
 
 
 async def product_flags(conn: psycopg.AsyncConnection, recipe_hash: str) -> list[dict[str, Any]]:
@@ -375,10 +378,12 @@ async def product_flags(conn: psycopg.AsyncConnection, recipe_hash: str) -> list
     return await _rows(conn, "SELECT * FROM catalog.product_flag WHERE recipe_hash = %s ORDER BY id", (recipe_hash,))
 
 
-async def live_flags(conn: psycopg.AsyncConnection, recipe_hash: str) -> set[str]:
-    """The flags that count on product ``recipe_hash``: those whose latest row is a stamp (``catalog.live_flag``)."""
-    return {row["flag"] for row in await _rows(conn, "SELECT flag FROM catalog.live_flag WHERE recipe_hash = %s",
-                                               (recipe_hash,))}
+async def live_flags(conn: psycopg.AsyncConnection, recipe_hash: str, generation: int) -> set[str]:
+    """The flags that count on production ``generation`` of product ``recipe_hash``: those stamped for it
+    and not cleared since (``catalog.live_flag``)."""
+    rows = await _rows(conn, "SELECT flag FROM catalog.live_flag WHERE recipe_hash = %s AND generation = %s",
+                       (recipe_hash, generation))
+    return {row["flag"] for row in rows}
 
 
 async def clear_flag(conn: psycopg.AsyncConnection, recipe_hash: str, flag: str, reason: str) -> dict[str, Any]:

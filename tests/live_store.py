@@ -149,9 +149,10 @@ async def product_record(bucket: str, subject: str, kind: str | None = None) -> 
     params = (bucket, subject, *((kind,) if kind else ()))
     async with await catalog.aconnect(db.admin_dsn(), autocommit=True) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(f"SELECT p.recipe_hash, p.kind FROM catalog.product p WHERE {where} "
+            await cur.execute(f"SELECT p.recipe_hash, p.kind, p.generation FROM catalog.product p WHERE {where} "
                               f"ORDER BY {catalog.claim_seq_sql('p')} DESC, p.recipe_hash", params)
-            rows = [row for row in await cur.fetchall() if not await catalog.live_flags(conn, row["recipe_hash"])]
+            rows = [row for row in await cur.fetchall()
+                    if not await catalog.live_flags(conn, row["recipe_hash"], row["generation"])]
         if not rows:
             pytest.skip(f"store {db.name} holds no verified, unflagged product of {subject} in {bucket}"
                         + (f" of kind {kind}" if kind else ""))

@@ -1294,7 +1294,8 @@ class CIStore:
                              (recipe_hash, Jsonb([*objects, marker]), "ci-seed", "ci-seed"))
                 conn.execute("SELECT catalog.verify(%s)", (recipe_hash,))
                 if flags:
-                    conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, list(flags), "ci-seed"))
+                    conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, %s)",
+                                 (recipe_hash, list(flags), "ci-seed", answer["generation"]))
             except Exception as exc:  # noqa: BLE001 — the claim fails, so the same request may be tried again
                 with contextlib.suppress(Exception):
                     conn.execute("SELECT catalog.fail(%s, %s)", (recipe_hash, f"seed not stored: {exc}"[:500]))

@@ -498,8 +498,8 @@ async def _newest_qualifying(conn, group: tuple[str, str, str], qualifier: "_Qua
         since = max(since, await catalog.move_seq(conn, pointer))
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            "SELECT * FROM (SELECT p.recipe_hash, p.recipe, p.recipe ->> 'tool' AS tool, p.toolkit_commit, "
-            f"p.claimed_at, {catalog.claim_seq_sql('p')} AS claim_seq FROM catalog.product p "
+            "SELECT * FROM (SELECT p.recipe_hash, p.generation, p.recipe, p.recipe ->> 'tool' AS tool, "
+            f"p.toolkit_commit, p.claimed_at, {catalog.claim_seq_sql('p')} AS claim_seq FROM catalog.product p "
             "WHERE p.bucket = %s AND p.kind = %s AND p.subject = %s AND p.state = 'verified' "
             "AND p.recipe_hash IS DISTINCT FROM %s) c WHERE c.claim_seq > %s "
             "ORDER BY c.claim_seq DESC, c.recipe_hash DESC", (*group, exclude, since))
@@ -510,8 +510,9 @@ async def _newest_qualifying(conn, group: tuple[str, str, str], qualifier: "_Qua
     return None
 
 
-#: The flags live on a product or an ancestor (``catalog.live_flag``: stamped from the calls that made
-#: them, item S5, and not cleared by the human) that keep it from becoming current: every receipt flag.
+#: The flags live on a product's generation or an ancestor's (``catalog.live_flag``: stamped from the calls
+#: that made them, item S5, and not cleared by the human) that keep it from becoming current: every receipt
+#: flag.
 BLOCKING_FLAGS = frozenset({"failed", "synthetic", "undeclared_write", "unverified"})
 
 
@@ -519,8 +520,8 @@ class _Qualifier:
     """Whether a verified product may become current: made by a tool of a declared toolkit
     (a manifest key, read as data), at a commit reachable from that toolkit's authoring branch, not
     synthetic (no object of it, and no input of it or of its ancestors, lies in a synthetic bucket), and
-    neither it nor an ancestor stamped with one of :data:`BLOCKING_FLAGS` or (an ancestor) failed by the
-    reconciler's check."""
+    neither its own generation nor the generation of an ancestor that made an input version stamped with
+    one of :data:`BLOCKING_FLAGS`, nor (an ancestor) failed by the reconciler's check."""
 
     def __init__(self, conn, store: Store):
         self.conn = conn
@@ -532,7 +533,7 @@ class _Qualifier:
         #: toolkit root -> why git could not answer (flagged once per pass as ``unqualified``)
         self.git_problems: dict[str, str] = {}
         self._synthetic: dict[str, bool] = {}
-        self._flagged: dict[str, bool] = {}
+        self._flagged: dict[tuple[str, int], bool] = {}
 
     async def qualifies(self, p: dict) -> bool:
         if self.tools is None:
@@ -541,7 +542,7 @@ class _Qualifier:
             return False
         return (self._reachable(self.tools[p["tool"]], p["toolkit_commit"] or "")
                 and not await self.synthetic(p["recipe_hash"], p["recipe"])
-                and not await self.flagged(p["recipe_hash"], p["recipe"], own=True))
+                and not await self.flagged(p["recipe_hash"], p["generation"], p["recipe"], own=True))
 
     def _reachable(self, contract, commit: str) -> bool:
         """Whether ``commit`` is reachable from the toolkit's authoring branch (the runtime's own branch;
@@ -578,22 +579,25 @@ class _Qualifier:
         return self._synthetic[recipe_hash]
 
 
-    async def flagged(self, recipe_hash: str, recipe: dict, own: bool = False) -> bool:
-        """Whether the product or an ancestor carries a blocking flag, or an ancestor is failed or
-        nondeterministic. The candidate's own flags are read fresh (``own``); a stamp landing after
-        that read is caught by ``catalog.move_current``."""
-        if own or recipe_hash not in self._flagged:
-            self._flagged[recipe_hash] = False  # an input never descends from its own product
-            stamped = await catalog.live_flags(self.conn, recipe_hash)
+    async def flagged(self, recipe_hash: str, generation: int, recipe: dict, own: bool = False) -> bool:
+        """Whether production ``generation`` of the product, or the production of an ancestor that made
+        an input version, carries a blocking flag, or an ancestor is failed or nondeterministic. The
+        candidate's own flags are read fresh (``own``); a stamp landing after that read is caught by
+        ``catalog.move_current``."""
+        key = (recipe_hash, generation)
+        if own or key not in self._flagged:
+            self._flagged[key] = False  # an input never descends from its own product
+            stamped = await catalog.live_flags(self.conn, recipe_hash, generation)
             found = bool(BLOCKING_FLAGS & stamped)
             for i in recipe.get("inputs", []) if not found else ():
                 parent = await _producer_of(self.conn, i)
                 if parent is not None and (parent["state"] in ("failed", "nondeterministic")
-                                           or await self.flagged(parent["recipe_hash"], parent["recipe"])):
+                                           or await self.flagged(parent["recipe_hash"], parent["generation"],
+                                                                 parent["recipe"])):
                     found = True
                     break
-            self._flagged[recipe_hash] = found
-        return self._flagged[recipe_hash]
+            self._flagged[key] = found
+        return self._flagged[key]
 
 
 def _registered_tools() -> dict:
@@ -606,12 +610,14 @@ def _registered_tools() -> dict:
 
 
 async def _producer_of(conn, record: dict) -> dict | None:
-    """The product that recorded object ``record`` ({store, bucket, key, version_id}), or None; a version a
-    retire moved (``retired_object``) still names its product, so a retired ancestor stays in the lineage."""
+    """The product that recorded object ``record`` ({store, bucket, key, version_id}), with the generation
+    of the production that recorded it (the object row's), or None; a version a retire moved
+    (``retired_object``) still names its product, so a retired ancestor stays in the lineage."""
     async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute("SELECT p.recipe_hash, p.recipe, p.state FROM (SELECT store, bucket, key, version_id, "
-                          "recipe_hash FROM catalog.object UNION ALL SELECT store, bucket, key, version_id, "
-                          "recipe_hash FROM catalog.retired_object) o JOIN catalog.product p "
+        await cur.execute("SELECT p.recipe_hash, o.generation, p.recipe, p.state FROM (SELECT store, bucket, key, "
+                          "version_id, recipe_hash, generation FROM catalog.object UNION ALL SELECT store, bucket, "
+                          "key, version_id, recipe_hash, generation FROM catalog.retired_object) o "
+                          "JOIN catalog.product p "
                           "USING (recipe_hash) WHERE o.store = %s AND o.bucket = %s AND o.key = %s "
                           "AND o.version_id = %s",
                           (record["store"], record["bucket"], record["key"], record["version_id"]))

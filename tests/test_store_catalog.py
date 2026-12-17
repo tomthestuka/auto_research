@@ -1106,7 +1106,7 @@ def test_the_pointer_rules_read_the_flags_of_the_products_own_generation(db):
             assert await _live(db, moved) == [(1, "failed"), (2, "failed")]
             done = await catalog.move_current(r, "ixpe", "ixpe.pcube", "moved", moved, 0, "newest qualifying")
             assert done["status"] == "moved"
-            k = await committed_product(db, p, recipe(subject="retired"))
+            k = await committed_product(db, p, recipe(subject="retired", emin=1.0))  # another recipe of the group
             await catalog.verify(r, k)
             await catalog.move_current(r, "ixpe", "ixpe.pcube", "retired", k, 0, "newest qualifying")
             h = await _s7(p, r, "retired")
