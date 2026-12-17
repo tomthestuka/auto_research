@@ -5,7 +5,8 @@
 // and what needs the human). The unit level is a pane between them (module ui_launch_nav row P1, `PanelSplit`): the
 // selected unit's session (`?unit=<instance>`) in a `FloatingPanel`, beside the map from xl and in the dock's place below. The command palette (row P) holds the run's commands: Ask status, Stop run or Resume run
 // (behind the same confirmations), its reports, each agent, Steer <agent>…, and a typed "/" command run through the
-// dock's handler (`runCommand`), its hints under the dock's box. The shell opens the run's stream; this page reads
+// dock's handler (`runCommand`), its hints under the dock's box. A Reply in the thread opens the asker's panel, its
+// box focused and addressed to that entry (module announce). The shell opens the run's stream; this page reads
 // the store and the run's summary.
 import { useQueryClient } from '@tanstack/react-query'
 import { Bot, ChevronDown, FileText, Loader2, MessageSquareShare, OctagonX, RotateCcw, Activity } from 'lucide-react'
@@ -31,7 +32,7 @@ import { isLaunching, neverStarted, useRunView } from '@/store/runView'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
 import type { ConversationEntry, LinkUpdate, RunListItem, StopUpdate, UnitUpdate } from '@/types/api'
 import { commandOf, runCommand } from './command'
-import { Dock, openQuery, waitingCount } from './Dock'
+import { Dock, openQuery, questionOf, waitingCount } from './Dock'
 import { Launching } from './Launching'
 import { REPORT_FILES, dateTime, reportFileUrl, showError, showReply } from './notify'
 import { LinkPanel, linkPanelLabel } from './LinkPanel'
@@ -296,6 +297,15 @@ function RunView({ runId }: { runId: string }) {
     else setParams({}, { replace: true })
   }, [entryState, navigate, pushed, selecting, setParams])
   const closeSession = useCallback(() => select(null), [select])
+  /** The last Reply clicked in the thread: the asker's panel opens, its box focused and addressed to that entry
+   *  (module announce); `seq` tells one click from the next. */
+  const [replying, setReplying] = useState<{ instance: string; queryId: string; seq: number } | null>(null)
+  const reply = useCallback((entry: ConversationEntry) => {
+    if (!entry.sender || !entry.query_id) return
+    const { sender, query_id: queryId } = entry
+    setReplying((last) => ({ instance: sender, queryId, seq: (last?.seq ?? 0) + 1 }))
+    select(sender)
+  }, [select])
   /** A `/steer <agent> <text>` typed in the thread: the agent's inspector opens with the words in its steer box. */
   const steerDraft = useCallback((agent: string, words: string) => {
     useSteerDraft.getState().put(draftKey(runId, agent), words)
@@ -419,7 +429,11 @@ function RunView({ runId }: { runId: string }) {
       title={<>{unit && <StatusDot value={unit.status} live={running} />}<span className="truncate text-foreground">{selected}</span></>}
     >
       {unit ? (
-        <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
+        <SessionPanel
+          key={unit.instance} runId={runId} unit={unit} running={running}
+          question={running ? questionOf(entries, unit.instance, replying?.instance === unit.instance ? replying.queryId : null) : undefined}
+          focus={replying?.instance === unit.instance ? replying.seq : undefined}
+        />
       ) : (
         <p className="px-4 py-3 text-[13px] text-muted-foreground">No agent named {selected} in this run yet.</p>
       )}
@@ -442,7 +456,7 @@ function RunView({ runId }: { runId: string }) {
           </div>
         )}
         panel={unstarted ? null : panel}
-        dock={<Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} hint={hint} onHint={setHint} handed={handed} />}
+        dock={<Dock run={summary} entries={entries} units={unitsById} onStop={() => setAsking('stop')} onSteer={steerDraft} onReply={reply} hint={hint} onHint={setHint} handed={handed} />}
       />
       <CommandPalette groups={groups} onCommand={running ? command : undefined} verb={(text) => (commandOf(text) ? 'Run' : 'Send')} />
       <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={confirmStop} onCancel={() => setAsking(null)}>

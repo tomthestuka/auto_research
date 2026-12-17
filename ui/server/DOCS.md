@@ -19,7 +19,7 @@ imports only `auto_research.schemas` and `auto_research.run_access` from the run
                          │ SessionMiddleware   the itsdangerous-signed cookie, key fresh per start
                          │ SignedIn            no signed session → 401 (but /auth)
                          ▼
-                       routes: /auth · stream (events) · talk (answer, steer, status, stop) · runs and design
+                       routes: /auth · stream (events) · talk (answer, steer, announce, status, stop) · runs and design
                          │ no route matched
                          ▼
                        _Bundle: /api/... → 404 JSON; a write → 404; a read → the file under dist,
@@ -116,12 +116,13 @@ and keys it reads are module constants.
   `unit.end`), a unit working or waiting reads `stopped`, `stopped_by` None, and reads as its rows left it
   once the process lives again (a resume; main's round-3 ruling 3); a parent's stop stays final. Spend: `cost.call`
   `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped. `steers` (row H5 of
-  ui_harness, `UnitSteer`): the steers the human sent the unit, in the order first put, from its inbox lines
-  (`_steer_row`, keyed by the line's `to`): an `inbox.put` with `from` human and `kind` steer opens one `queued`
+  ui_harness, `UnitSteer`): what the human sent the unit, in the order first put, from its inbox lines
+  (`_steer_row`, keyed by the line's `to`): an `inbox.put` with `from` human and `kind` steer or announcement
+  (`HUMAN_PUTS`; module announce: the unit's copy of an announcement to the team) opens one `queued`, its `kind` kept
   (`sent_at` its `created_at`; a later put of the same `msg_id`, a `requeued` one, queues it again, `turn` and
   `state_at` cleared); `inbox.shown` naming its id makes it `delivered` (`turn`, `state_at`); `inbox.cleared`
   naming it `not_delivered` (`reason`, `state_at`). A report, a peer's message, a human reply and a notice reach
-  the same inbox and are no steer. `since` (row SV of
+  the same inbox and are not kept. `since` (row SV of
   ui_attention): the `created_at` of the row at which the status the rows give last changed; a status liveness
   alone changes (`set_alive`: a working unit of a run reading dead shows `stopped`) keeps that row's time, so
   liveness changes no `since` (a run with an end reads the same alive or not). What model a unit runs (row M1 of
@@ -212,10 +213,12 @@ and keys it reads are module constants.
   timeout, error and unanswered lines -> `notice`; `run.report` -> `report` (closed, no text); `run.human.sent`
   gives that version's report its message and query id, open (a new entry when no `run.report` came first);
   `run.human.reply`, `run.human.done` -> `reply`, report closed; `run.human.timeout`, `.unattended` ->
-  `notice`, report closed; `hitl.command` -> `notice` (sender `human`); `hitl.command.reply` -> `notice`
-  (sender `run`); both carry `command` (`status`, `steer`, `stop`, `help`; a bare `/` is `help`, an unknown
-  command None) and, for a steer, `to`: the command line's `to`, and on the reply (whose line names none) the
-  last steer line's. The run's own lines (row SV) are entries of kind `run` (sender `run`, no text, field
+  `notice`, report closed; `hitl.command` -> `notice` (sender `human`, its `source`); `hitl.command.reply` ->
+  `notice` (sender `run`); both carry `command` (`status`, `steer`, `announce`, `stop`, `help`; a bare `/` is
+  `help`, an unknown command None) and, for a steer, `to`: the command line's `to`, and on the reply (whose line
+  names none) the last steer line's. An announcement (`ANNOUNCE`, module announce) is one entry: the human's line
+  (`to` None; its recipients are a list, read per unit in `steers`); its reply adds none, the outcome being each
+  unit's copy. The run's own lines (row SV) are entries of kind `run` (sender `run`, no text, field
   `run`): the first `run.start` `started` (a resume's own `run.start` adds none), each `run.resume` `resumed`, a
   `run.end` whose status decides the state that status (`finished`, `stopped`, `failed`; one with no or an
   unknown status `failed`; `refused` none). A `run.resume.refused` line is a `notice` (sender `run`) marked `run: refused`,
@@ -315,7 +318,8 @@ duplicate (409 `Duplicate`).
   `Refused`; `LaunchFailed` -> 500 `Refused`.
 
 **Talking to a run** (`talk.py`, row S3; contract C over A): `POST /api/runs/{run_id}/answer` (`AnswerBody`),
-`/steer` (`SteerBody`), `/status` (`StatusBody`; no body or `{}` means a plain status), `/stop` (no body). Each
+`/steer` (`SteerBody`), `/announce` (`AnnounceBody {text}`: the human's words to every live agent of the team,
+module announce), `/status` (`StatusBody`; no body or `{}` means a plain status), `/stop` (no body). Each
 body is checked here first (our 422 `Problems`), then sent as ASCII JSON to the run's UI socket
 (production's `hitl.ui.RunSocket`) through `run_access.connect`, an httpx client that reaches it through its record
 folder's descriptor (any depth of folder; the descriptor closed with the client). The run's reply `{ok, text}`
@@ -356,14 +360,14 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   outermost first.
 - `fold.RunView`; constants `HUMAN`, `ANSWER_PREFIX`, `QUESTION_CLOSERS`, `RUN_END`, `END_STATES`, `RUN_START`,
   `RUN_RESUME`, `REPORT_NOTICES`, `CODER_ROLE`,
-  `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`, `COMMANDS`, `STEER`;
+  `RUN_STOPPED`, `RUN_FAILED`, `RUN_ENDED`, `WAIT_TOOL`, `SOURCES`, `KINDS`, `COMMANDS`, `STEER`, `ANNOUNCE`, `HUMAN_PUTS`;
   `fold._command(data)` (a command line's command, `""` as `help`).
 - `stream.LEDGER_WAIT_S`, `LEDGER_POLL_S`, `ERROR_RETRY_MS`; `_ledger(run_id, request)` (the bounded wait);
   `_Follower.alive`, `_Follower.end()`; `_resent(updates, view)`; `_key(event)`; `_sse(event, *, retry, with_id)`.
 - `stream.router`; `stream.events` (the route); `stream.LIVENESS_MS`; `stream.open_streams()` (connections
   following now); `stream._Follower` (one connection's view, cursor and per-batch receipt lookup; `start(last)`,
   `step()`); `stream._follow`, `_last_id`, `_sse`.
-- `talk.router` (prefix `/api/runs/{run_id}`); `talk.answer`, `steer`, `status`, `stop` (the routes);
+- `talk.router` (prefix `/api/runs/{run_id}`); `talk.answer`, `steer`, `announce`, `status`, `stop` (the routes);
   `talk._talk(run_id, call, body)` (one call to the socket and its mapping); `talk._said(status, ok, text)`;
   `talk.TALK_TIMEOUT_S` (300 s; a `/status` runs the status monitor's model loop); `talk._RESPONSES` (the
   OpenAPI's 404/409/500/502/504).
@@ -487,3 +491,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - 2026-12-16 — Row H5 of ui_harness (a steer looked dropped once the panel closed): `UnitUpdate.steers`
   (`UnitSteer {msg_id, text, sent_at, state, state_at, turn, reason}`), folded from the unit's `inbox.put`,
   `inbox.shown` and `inbox.cleared` lines, the human's steers only. OpenAPI and `api.ts` regenerated.
+- 2026-12-17 — Module announce (the user's ruling 2026-12-17): `POST /api/runs/{id}/announce` (`AnnounceBody`) to
+  the run's `/announce`; `Command` and the fold's `COMMANDS` gain `announce` (the human's line in the thread, its
+  reply folded into it); `UnitSteer.kind` (`steer` | `announcement`), the fold keeping each unit's copy of an
+  announcement among its steers with the same states. OpenAPI and `api.ts` regenerated.

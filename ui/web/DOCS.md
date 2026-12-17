@@ -233,8 +233,8 @@ controls (their names are the tests' contract). The browser tests (`tests/test_u
 list refetched after a launch answered 500 (the run shows at the 10 s poll anyway); Vitest guards it.
 
 **The launch ping** (the user's ruling, 2026-12-08, row LV6b-P): it proves the run's remote channel, so the page
-shows a question from `preflight` read-only ("answer it on the run's channel"); `openQuery` never picks it, so the
-message box answers the next open question instead (`Dock.LAUNCH_PING`). A run on `ui` alone has no
+shows a question from `preflight` read-only ("answer it on the run's channel"); `awaitsHuman` and `openQuery` never
+pick it, so it carries no Reply and no chip leads to it (`Dock.LAUNCH_PING`). A run on `ui` alone has no
 ping. Driven live from the browser by `tests/test_live_blue_ui.py` (row LV6b: launch on `ui` alone, the ping not applicable; steer, `/status`, Stop, Resume, Stop on real models). **Residual** (ruled): a run's page and its link name its question only from `run.start` on, so a launch
 waiting on its channel's ping and a refused launch show the run id where the question goes.
 
@@ -254,7 +254,8 @@ out; `credentials: 'same-origin'`.
   `UnitSessionTurn`, entries of `UnitSessionEntry`, each with `brief`, a task's brief as segments, and `title`,
   a toolkit tool's own name; row SV), `launchRun(DesignLaunch)` (201 `Launched`;
   409 ApiError with a `Duplicate` body; 422 with `Problems`), `resumeRun(runId)` (202 `Launched`; a refusal 404
-  or 409 `{reason}`), `answer(runId, AnswerBody)`, `steer(runId, SteerBody)`, `status(runId, StatusBody)`,
+  or 409 `{reason}`), `answer(runId, AnswerBody)`, `steer(runId, SteerBody)`, `announce(runId, AnnounceBody)` (the
+  human's words to every live agent of the team), `status(runId, StatusBody)`,
   `stop(runId)` (each a `TalkReply`); design reads `designSchemas()` (`{Topology, SeatSpec, UnitDefinition}`),
   `seatSchema()` (`/api/design/seat-schema`), `templates()` (keyed by name), `models()` (`{role: [members]}`),
   `channels()` (`[{name, available, why}]`), `defaultTopology()`, `runTopology(runId)`
@@ -552,8 +553,9 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   the full tool name (when the title differs), the arguments (JSON) and the `tool_result` of its `call_id` in the
   same turn ("failed" and the result headed "Error" when `is_error`; "no result yet" without one); a result with
   no call drawn on its own ("Result of <title or name>"). After the turns, when the human sent the unit steers
-  (`unit.steers`, row H5: from the stream, so they survive switching panels and reloading), a region "Steers you
-  sent" lists them in the order sent, each with "You sent <time ago>", its text as one element, and its state:
+  (`unit.steers`, row H5: from the stream, so they survive switching panels and reloading), a region "What you
+  sent" lists them in the order sent, each with "You sent <time ago>" (a steer) or "You told the team <time ago>"
+  (`kind` `announcement`: the agent's copy of an announcement, module announce), its text as one element, and its state:
   "Queued: delivered at the agent's next step", "Delivered in turn <turn>" or "Not delivered: <reason>", with the
   time of that state (`relativeAgo`, the exact time on hover); it shows also with no turns yet. The steer box's
   own reply line is unchanged. The loading, error and "No turns yet" states live here;
@@ -564,37 +566,53 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   it, main's call C-3); button "Show raw" (`aria-pressed`) shows the received text as sent (its `segments`,
   preformatted); "No brief yet" without a task. **Details**: a list of Definition, Parent ("none"), Instance and
   Turns (each id with its task receipt), then the latest `system` entry as a collapsed "System prompt".
-  **Steer box** at the foot: textbox and button "Steer <instance>", enabled only when the run is running and the
-  unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`; the server's reply
+  **The unit's box** at the foot (module announce, the user's ruling 2026-12-17: "replies in each agent's window").
+  `SessionPanel({runId, unit, running, question?, focus?})`: `question` is the unit's entry awaiting the human that
+  the box answers (`questionOf(entries, instance, addressed)` in Dock.tsx: the entry a Reply addressed while it still
+  awaits, else the unit's latest with a query id; the page passes none while the run is not running); `focus`
+  changes when a Reply opened or addressed this panel, and the box takes the focus. With a `question`: textbox and
+  button "Answer <instance>", placeholder "Answer <instance>'s question…" or "Reply to <instance>'s report…", the
+  line under it "Enter answers <instance>'s question" or "Enter replies to <instance>'s report v<n>", a waiting
+  border; Enter posts `answer({query_id, text})`. Words begun while one question was open are bound to it
+  (`typedFor`): if another question of the unit is open at Enter, the words stay, nothing is sent, and the status
+  line says "<instance> asked a new question while you typed. Read it, then press Enter again to answer it." ("filed
+  a new report … reply to it" for a report); the next Enter answers the one open now. Without one: textbox and
+  button "Steer <instance>", enabled only when the run is running and the
+  unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`. The server's reply
   text, ok or refused (a refusal's `errorText`), shown under the box (`role="status"`, refused in the destructive
-  colour), never a toast and never in the thread; cleared at the next send; the box emptied only when the server
+  colour, the new-question line in the waiting colour), never a toast and never in the thread; cleared at the next send; the box emptied only when the server
   took it (`ok`) and still holds what was sent. It takes a draft `useSteerDraft` holds for its instance (at mount,
   and whenever one is put, added after the words it holds), focused; words not sent go back to the store when the
   box unmounts (the panel closed, another unit opened), so they come back with the unit.
-- `Dock({run, entries, units, onStop, onSteer})`: `<aside>` holding region "Conversation", always there, never
-  tabbed. The thread, in the store's seq order: question (sender, "waiting for you" when `open`), report (its
+- `Dock({run, entries, units, onStop, onSteer, onReply})`: `<aside>` holding region "Conversation", always there, never
+  tabbed. The thread, in the store's seq order, each entry's wrapper carrying `data-entry`: question (sender, "waiting for you" when `open`), report (its
   version, an "Open" link to its `report.html`), reply (its `source`: "via Telegram", "via this page", "via the
   terminal"; the query it answers), notice, text through `Segments`; a `run` entry is a divider (`role="separator"`
   named "Run started|resumed|finished|stopped|failed at <time>"); every entry whose `command` is `steer` is left out
-  (the steer and its reply belong to the unit). Every entry awaiting the human (`awaitsHuman`: `open`, not the
+  (the steer and its reply belong to the unit). The human's announcement (a notice, sender `human`, `command`
+  `announce`) is drawn as the human's words, a bubble like a reply, its header "to the team" and its source ("via
+  Telegram", "via this page", "via the terminal"). Every entry awaiting the human (`awaitsHuman`: `open`, not the
   launch ping) is drawn where it stands with the waiting emphasis: border `status-waiting`, a `status-waiting-bg`
-  tint, "waiting for you". The one message box stays at the dock's foot, never moved or remounted. While the run
-  runs and `openQuery(entries)` holds an entry (`answering`: the latest question or report with `open` true and a
-  `query_id`, never the launch ping; the box and the chip address this one only), the box's placeholder reads
-  "Answer <sender>…" and its line "Enter answers <sender>". That entry's element in the thread is watched by one
+  tint, "waiting for you"; while the run runs, one with a `query_id` carries a button "Reply" named "Reply to
+  <sender>": `onReply(entry)`, the page opening `?unit=<sender>` with that panel's box focused and addressed to the
+  entry (module announce). The one message box stays at the dock's foot, never moved or remounted. While the run
+  runs and `openQuery(entries)` holds an entry (`waiting`: the latest question or report with `open` true and a
+  `query_id`, never the launch ping; the chip addresses this one only), that entry's element in the thread is watched by one
   `IntersectionObserver` (root: the thread's scroller; the last record of a call decides), made anew when
-  `answering.seq` changes, its view reset to "in view"; reported out of view, a chip directly above the box, button
+  `waiting.seq` changes, its view reset to "in view"; reported out of view, a chip directly above the box, button
   "<sender> asks · jump" or "<sender> filed a report · jump" (sender "the root" when none), scrolls the entry into
-  view (`scrollIntoView`) and returns focus to the box (not scrolling it); in view, no chip. The chip holds no link:
+  view (`scrollIntoView`) and moves focus to the entry's Reply (not scrolling it); in view, no chip. The chip holds no link:
   a report's "Open" link stays on its entry.
-- The message box: textbox "Message" and button "Send" (Enter sends, Shift+Enter a newline). Plain text answers
-  the open entry by its `query_id` (none open: an inline hint, nothing sent); words begun while one query was
-  open never answer another that replaced it (`typedFor`): the first Send then shows a hint and sends nothing, the
-  next answers the query now open. "/" typed into the empty box opens
+- The message box tells the team (module announce, the user's ruling 2026-12-17: "make them all announce"):
+  textbox "Message" and button "Send" (Enter sends, Shift+Enter a newline), placeholder "Tell the team… (/ for
+  commands)", its line "Enter tells every agent of the team · / for commands · ⌘K". Plain text, a question open or
+  not, is announced (`announce({text})`) to every live agent; it answers nothing (an answer is written in the asker's
+  panel, through its Reply). "/" typed into the empty box opens
   the palette holding "/" (`usePalette.setOpen(true, '/')`), not inserted in the box: the command typed on lands in
   the palette, whose first item runs it (call C-1); erasing that "/" closes the palette and focus returns to the box.
   A command sent from the box, or the palette's "Run <text>", goes through one handler, `runCommand`
-  (`run/command.ts`); the hint line is the page's (`Dock`'s `hint`/`onHint`), so both answer under the box. On Send: `/status [question]` asks (the reply a toast); `/stop` opens the page's stop
+  (`run/command.ts`); the hint line is the page's (`Dock`'s `hint`/`onHint`), so both answer under the box. The
+  palette's "Send <text>" (a "/" text naming no command) is announced as the box announces (`handed`). On Send: `/status [question]` asks (the reply a toast); `/stop` opens the page's stop
   confirmation; `/steer <agent> [text]` puts the text in `useSteerDraft` and opens `?unit=<agent>`, unsent, the box
   emptied; an agent the run does not hold → "No agent named <x> in this run. Press ⌘K to pick one."; another
   `/word` → "Unknown command /<word>." naming the commands; each hint inline under the box (`role="status"`,
@@ -603,6 +621,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   disabled, its placeholder the read-only text.
 - `awaitsHuman(entry)`, `waitingCount(entries)` (Dock.tsx): an entry waiting for the human (question or report,
   `open` true, not the launch ping) and their count, what `layout/Attention` reads from the open run's stream.
+  `questionOf(entries, instance, addressed?)`: the entry `instance`'s panel box answers (above).
 - `notify.ts`: `showReply(reply)` (an error toast when `ok` is false), `showError(error)` (`errorText`),
   `REPORT_FILES`, `reportFileUrl(runId, version, file)`, `clock(iso)`, `dateTime(iso)`.
 - `common/FloatingPanel({label, title, closeLabel, backTo?, waiting?, onClose, children})`: the frame of the panel of the
@@ -731,12 +750,12 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `CfworkerValidator`, `seatValidator` | design/validator.ts | RJSF's validator over @cfworker/json-schema |
 | `RunPage`, `RunView` | run/RunPage.tsx | the run view, remounted per run |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
-| `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the steer box and its reply |
+| `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the unit's box (answers its open question, else steers) and its reply |
 | `withHarness` | common/harness.ts | `text · harness`, the harness dropped when null or empty: the one join of a model or coder string and its harness |
 | `LinkPanel`, `linkPanelLabel`, `briefOf` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
-| `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread (the open entry marked waiting), the jump chip, the message box and commands |
+| `Dock`, `DockProps`, `openQuery`, `questionOf`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread (the open entry marked waiting, its Reply), the jump chip, the message box (told to the team) and commands |
 | `FloatingPanel`, `FloatingPanelProps`, `useWide` | common/FloatingPanel.tsx | a panel's frame: header, back or close control, Escape, focus back; `xl` or wider |
 | `PanelSplit`, `PanelSplitProps` | common/PanelSplit.tsx | the map, the open panel and the dock: a resizable split from `xl`, the panel in the dock's place below |
 | `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open, and its text |
@@ -960,3 +979,12 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   (`awaitsHuman`) carries the waiting emphasis; the box and the chip address only the latest one with a query id
   (`openQuery`). `NeedsYou`, `PinnedMark` and the box's move and focus effect removed.
 - 2026-12-17 — Report-marks R2: `ValueBox` no longer draws the E/C/F/P class letter (`BOX_LETTER` removed); the box keeps its colour, background and border style, and the tooltip and hidden description name the kind in a word; `dist/` rebuilt.
+- 2026-12-17 — Module announce (the user's ruling 2026-12-17: "make them all announce. replies in each agent's
+  window, and if not replying to anything, make it all-announce and let them figure out"; supersedes ui_dock F1):
+  the dock box always tells the team (`announce`, placeholder "Tell the team…"), the palette's handed text too, no
+  "Nothing is waiting" path; each entry awaiting the human carries "Reply to <sender>", opening that agent's panel
+  with its box focused and addressed to the entry (`questionOf`); the panel's box answers its agent's open question
+  ("Answer <instance>", `typedFor` moved here from the dock), else steers; the chip focuses the entry's Reply; an
+  announcement stands in the thread as the human's words "to the team"; the agent's list "What you sent" reads its
+  copy as "You told the team". Tests pinning the retired dock answer rewritten (Dock, RunPage, LaunchNav,
+  CommandPalette); added: a Reply on an earlier question answers it, an announcement line in the agent's list.

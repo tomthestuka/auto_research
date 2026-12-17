@@ -199,12 +199,14 @@ describe('row P — added after the code', () => {
     await waitFor(() => expect(box).toHaveFocus())
   })
 
-  // main's ruling (2026-12-08): a "/" text naming no command is the answer, sent unchanged (was: "says so under the box")
-  test('P11 a "/" text in the palette naming no command is sent as the answer, unchanged', async () => {
+  // main's ruling (2026-12-08): a "/" text naming no command is plain words, sent unchanged (was: "says so under the
+  // box"); the user's ruling 2026-12-17 (module announce): sent as the dock sends it, told to the team (was: the answer)
+  test('P11 a "/" text in the palette naming no command is told to the team, unchanged', async () => {
     const { user } = await openRun('/runs/r-live')
     await user.keyboard('{Control>}k{/Control}')
     await user.keyboard('/tmp is full{Enter}')
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q1', text: '/tmp is full' }))
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/announce')[0]?.body).toEqual({ text: '/tmp is full' }))
+    expect(requestsTo('POST', '/api/runs/r-live/answer')).toHaveLength(0)
     expect(within(await conversation()).queryByText(/is not a command/)).not.toBeInTheDocument()
   })
 
