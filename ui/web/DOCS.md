@@ -573,10 +573,11 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   changes when a Reply opened or addressed this panel, and the box takes the focus. With a `question`: textbox and
   button "Answer <instance>", placeholder "Answer <instance>'s question…" or "Reply to <instance>'s report…", the
   line under it "Enter answers <instance>'s question" or "Enter replies to <instance>'s report v<n>", a waiting
-  border; Enter posts `answer({query_id, text})`. Words begun while one question was open are bound to it
-  (`typedFor`): if another question of the unit is open at Enter, the words stay, nothing is sent, and the status
-  line says "<instance> asked a new question while you typed. Read it, then press Enter again to answer it." ("filed
-  a new report … reply to it" for a report); the next Enter answers the one open now. Without one: textbox and
+  border; Enter posts `answer({query_id, text})`. Words answer only the question they were begun for (`typedFor`:
+  the question open when the box went from empty to typed; none for words begun with no question open or placed by
+  a `/steer`): otherwise the words stay, nothing is sent, and the status line says "<instance> asked a new question
+  while you typed. Read it, then press Enter again to answer it." ("asked a question" when the words were begun for
+  none; "filed a [new] report … reply to it" for a report); the next Enter answers the one open now. Without one: textbox and
   button "Steer <instance>", enabled only when the run is running and the
   unit's `can_steer`, else disabled with the reason as placeholder; posts `steer({to, text})`. The server's reply
   text, ok or refused (a refusal's `errorText`), shown under the box (`role="status"`, refused in the destructive
@@ -988,3 +989,6 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   announcement stands in the thread as the human's words "to the team"; the agent's list "What you sent" reads its
   copy as "You told the team". Tests pinning the retired dock answer rewritten (Dock, RunPage, LaunchNav,
   CommandPalette); added: a Reply on an earlier question answers it, an announcement line in the agent's list.
+- 2026-12-17 — Module announce review F3: the panel's box answers only with words begun for that question; words
+  begun with no question open, or placed by a `/steer`, are kept with "<instance> asked a question while you typed"
+  and answer on the next Enter. Tests: steer words then a question; a `/steer` into an agent with a question open.

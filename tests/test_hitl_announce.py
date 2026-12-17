@@ -473,3 +473,36 @@ def test_the_run_view_shows_an_announcement_in_the_thread_and_queued_on_each_age
     assert [(s.kind, s.state, s.turn) for s in units["a1"].steers] == [("announcement", "delivered", "a1#2")]
     said = [e.data for e in events if e.type == "conversation" and e.data.command == "announce"]
     assert len(said) == 1 and said[0].sender == "human" and said[0].source == "telegram", said
+
+
+def test_a_refused_announcement_shows_the_runs_refusal_under_the_humans_words(tmp_path):
+    """Review F4 (module announce): with every roster unit stopped by its parent and no overseer, the
+    announcement is refused; the thread keeps the human's line and, under it, the run's refusal (a notice
+    from the run, command ``announce``), so the words never read as told to anyone. Each unit got no copy."""
+    from auto_research.hitl.commands import announce_command
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import read_rows
+    from ui.server.fold import RunView
+    from ui.server.models import PlainSegment
+
+    path = tmp_path / "monitor.jsonl"
+
+    async def go():
+        monitor = RunMonitor(chatter=1, jsonl_path=path)
+        for _, name, _, _ in ROSTER:
+            await monitor.open_instance(name, definition="analyst")
+        control = RunControl(ledger=monitor)
+        stopped = {key: "analyst_lead" for _, key, _, _ in ROSTER}
+        reply = await announce_command(_context(control, stopped=stopped, monitor=monitor), "Wrap up.", source="ui")
+        assert not reply.accepted
+
+    asyncio.run(go())
+    view = RunView(segments=lambda text: [PlainSegment(text=text)], alive=True)
+    for row in read_rows(path):
+        view.apply([row])
+    events = view.snapshot()
+    said = [(e.data.sender, e.data.command, "".join(s.text for s in e.data.text)) for e in events
+            if e.type == "conversation" and e.data.command == "announce"]
+    assert [(sender, command) for sender, command, _ in said] == [("human", "announce"), ("run", "announce")], said
+    assert said[0][2] == "Wrap up." and "stopped by its parent" in said[1][2], said
+    assert all(not e.data.steers for e in events if e.type == "unit")

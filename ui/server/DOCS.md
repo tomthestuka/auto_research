@@ -217,8 +217,8 @@ and keys it reads are module constants.
   `notice` (sender `run`); both carry `command` (`status`, `steer`, `announce`, `stop`, `help`; a bare `/` is
   `help`, an unknown command None) and, for a steer, `to`: the command line's `to`, and on the reply (whose line
   names none) the last steer line's. An announcement (`ANNOUNCE`, module announce) is one entry: the human's line
-  (`to` None; its recipients are a list, read per unit in `steers`); its reply adds none, the outcome being each
-  unit's copy. The run's own lines (row SV) are entries of kind `run` (sender `run`, no text, field
+  (`to` None; its recipients are a list, read per unit in `steers`); its accepted reply adds none, the outcome being
+  each unit's copy; a refused one (`accepted` false: an empty text, every unit stopped) stands as the run's notice. The run's own lines (row SV) are entries of kind `run` (sender `run`, no text, field
   `run`): the first `run.start` `started` (a resume's own `run.start` adds none), each `run.resume` `resumed`, a
   `run.end` whose status decides the state that status (`finished`, `stopped`, `failed`; one with no or an
   unknown status `failed`; `refused` none). A `run.resume.refused` line is a `notice` (sender `run`) marked `run: refused`,
@@ -495,3 +495,5 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   the run's `/announce`; `Command` and the fold's `COMMANDS` gain `announce` (the human's line in the thread, its
   reply folded into it); `UnitSteer.kind` (`steer` | `announcement`), the fold keeping each unit's copy of an
   announcement among its steers with the same states. OpenAPI and `api.ts` regenerated.
+- 2026-12-17 — Module announce review F4: a refused announcement's `hitl.command.reply` stays in the thread as the
+  run's notice (command `announce`), so the human's words never read as told to anyone unanswered.

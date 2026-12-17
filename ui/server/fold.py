@@ -105,7 +105,8 @@ KINDS = {"overseer": "overseer", "colead": "colead"}
 COMMANDS = frozenset({"status", "steer", "announce", "stop", "help"})
 STEER = "steer"
 #: The human's words to the whole team (``hitl.commands.announce_command``): one human line in the thread; the
-#: run's reply to it is that line's outcome, read per unit among its steers (:data:`HUMAN_PUTS`), no line of its own.
+#: run's accepted reply is that line's outcome, read per unit among its steers (:data:`HUMAN_PUTS`), no line of its
+#: own; a refused one (``accepted`` false) stands under it as the run's notice.
 ANNOUNCE = "announce"
 #: The inbox kinds a human put keeps among a unit's steers: a steer, and its copy of an announcement.
 HUMAN_PUTS = frozenset({STEER, "announcement"})  # run_control.ANNOUNCEMENT
@@ -582,7 +583,9 @@ class RunView:
                 self._steer_to = to
             return [self._entry(row, "notice", sender=HUMAN, source=_source(data), command=command, to=to,
                                 text=self._said(data.get("text")))]
-        if event == "hitl.command.reply" and data.get("reply") and _command(data) != ANNOUNCE:
+        # an announcement's accepted reply is its human line's outcome, read per unit; a refusal stands in the thread
+        if event == "hitl.command.reply" and data.get("reply") and (
+                _command(data) != ANNOUNCE or data.get("accepted") is False):
             command = _command(data)
             return [self._entry(row, "notice", sender="run", command=command,
                                 to=self._steer_to if command == STEER else None, text=self._said(data.get("reply")))]
