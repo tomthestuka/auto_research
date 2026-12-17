@@ -134,7 +134,7 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   each box segment as a `ValueBox`: the segments are joined into one markdown text in which each box is a token
   `U+E000 <nonce>:<index> U+E001` (private-use characters, which markdown gives no meaning, so a token survives in
   prose, emphasis, a code span, a code block or after `!`); a rehype step after streamdown's sanitiser turns each
-  token into an `arbox` element, drawn as a `ValueBox` (the mockup's: colour, border and letter as report.html,
+  token into an `arbox` element, drawn as a `ValueBox` (the mockup's: colour, background and border as report.html, no class letter,
   a tooltip with the kind, its meaning, the handle and a paper value's locator, which are also its accessible
   description). The nonce is random per mount, so text a model wrote cannot pose
   as a box; raw HTML in a text passes the sanitiser, which drops `data-*` attributes
@@ -336,7 +336,7 @@ arrives). A ghost is named after the one seat whose dashed edge reaches it, so g
 own ghost id; edge ids are `<from>-><to>:<kind>`. Siblings are placed in the order of `nodes`.
 
 **`common/`** — `Segments({segments, className?})`, `segmentsMarkdown(segments, nonce)` (the markdown with box
-tokens; one TooltipProvider per text); `ValueBox({box})` (under a TooltipProvider), `BOX_LETTER`, `BOX_MEANING`, `boxSource(box)`; `StatusDot({value, live?,
+tokens; one TooltipProvider per text); `ValueBox({box})` (under a TooltipProvider), `BOX_MEANING`, `boxSource(box)`; `StatusDot({value, live?,
 className?})` (a run state takes its status's colour: running → working, finished → filed, died → failed (a
 ring), absent → not started (a ring)), `StatusPill({value, live?, children?})`, `statusWords(value)`,
 `statusVar(status, part)`, `RunStatePill({value, live?, className?})` (a run state in its status's tint, the words
@@ -711,7 +711,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `layoutGraph`, `Placed`, `Direction`, `NODE_SIZE`, `RUN_NODE_SIZE`, `GHOST_SIZE` | map/layout.ts | dagre layout |
 | `MapNode`, `MapEdge` | map/types.ts | the map's input |
 | `Segments`, `segmentsMarkdown` | common/Segments.tsx | markdown with server-drawn boxes |
-| `ValueBox`, `BOX_LETTER`, `BOX_MEANING`, `boxSource` | common/ValueBox.tsx | one value box |
+| `ValueBox`, `BOX_MEANING`, `boxSource` | common/ValueBox.tsx | one value box |
 | `StatusDot`, `StatusPill`, `statusWords`, `statusVar` | common/StatusDot.tsx | a status as a dot or a pill |
 | `dayOf`, `Day` | layout/AppShell.tsx | a run's sidebar group |
 | `useSidebarChoice`, `SidebarChoice`, `readSidebarChoice`, `SIDEBAR_KEY` | store/sidebar.ts | the sidebar open or closed, as the person chose |
@@ -959,3 +959,4 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   filed a report · jump", scrolls it back and returns focus to the box. Every entry awaiting the human
   (`awaitsHuman`) carries the waiting emphasis; the box and the chip address only the latest one with a query id
   (`openQuery`). `NeedsYou`, `PinnedMark` and the box's move and focus effect removed.
+- 2026-12-17 — Report-marks R2: `ValueBox` no longer draws the E/C/F/P class letter (`BOX_LETTER` removed); the box keeps its colour, background and border style, and the tooltip and hidden description name the kind in a word; `dist/` rebuilt.

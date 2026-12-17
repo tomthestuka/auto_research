@@ -1,12 +1,10 @@
 // One cited value in its box (row F2, after ui/mockup's value-box.tsx), drawn only from a server-sent box segment:
-// colour, border style and letter as report.html draws them; a tooltip names the kind, its meaning, the handle
+// colour, background and border style as report.html draws them (no class letter: the kind is named in the tooltip); a tooltip names the kind, its meaning, the handle
 // and (a paper value) its locator, which are also the box's accessible description.
 import { useId } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { BoxSegment } from '@/types/api'
 import type { BoxKind } from '@/types/view'
-
-export const BOX_LETTER: Record<BoxKind, string> = { evidence: 'E', choice: 'C', fixed: 'F', paper: 'P' }
 
 /** provenance.boxes / report.render's meanings, word for word (as ui/mockup quotes them). */
 export const BOX_MEANING: Record<BoxKind, string> = {
@@ -32,10 +30,9 @@ export function ValueBox({ box }: { box: BoxSegment }) {
           type="button"
           data-box={kind}
           aria-describedby={id}
-          className="mx-px inline-flex cursor-default items-baseline gap-[3px] rounded-[4px] px-[3px] align-baseline font-mono text-[0.86em] leading-[1.35] tabular-nums focus-visible:outline-2"
+          className="mx-px inline-flex cursor-default items-baseline rounded-[4px] px-[3px] align-baseline font-mono text-[0.86em] leading-[1.35] tabular-nums focus-visible:outline-2"
           style={{ color: `var(--box-${kind})`, background: `var(--box-${kind}-bg)`, border: `${BORDER[kind]} var(--box-${kind})` }}
         >
-          <span aria-hidden="true" className="text-[0.68em] font-semibold opacity-80">{BOX_LETTER[kind]}</span>
           <span>{box.shown}</span>
           <span id={id} hidden>{`${kind}: ${BOX_MEANING[kind]}. ${boxSource(box)}`}</span>
         </button>
