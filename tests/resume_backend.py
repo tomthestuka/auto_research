@@ -228,10 +228,13 @@ def job(leg: int, product: Path, human: "Human") -> dict[str, Any]:
         return {"rev": [("wait_for_reply", {"timeout_s": 300})],
                 "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(stored_record())})]}
     if leg == 3:
+        # The child files only once the reviewer's own call is sent (the kill is the answer's put into the
+        # reviewer's inbox, which the child's filing would otherwise reach before the reviewer's resume
+        # has made its call: the reviewer's call is then never made).
         return {"rev": [("wait_for_reply", {"timeout_s": 300})],
-                "w0": [lambda sent: ("write_report", {"content": (
+                "w0": [after(calls=("rev",), then=lambda sent: ("write_report", {"content": (
                     "# status\nsucceeded\n# answer\nThe band ratio is "
-                    f"{{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.\n")}), END]}
+                    f"{{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.\n")})), END]}
     return {"rev": [("wait_for_reply", {"timeout_s": 300}),
                     lambda sent: ("write_report", {"content": report_content(
                         "reviewer", claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
