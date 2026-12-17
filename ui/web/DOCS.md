@@ -567,16 +567,20 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   version, an "Open" link to its `report.html`), reply (its `source`: "via Telegram", "via this page", "via the
   terminal"; the query it answers), notice, text through `Segments`; a `run` entry is a divider (`role="separator"`
   named "Run started|resumed|finished|stopped|failed at <time>"); every entry whose `command` is `steer` is left
-  out (the steer and its reply belong to the unit). While the run runs and `openQuery(entries)` holds an entry (the
-  latest question or report with `open` true and a `query_id`, never the launch ping), region "Needs you" is pinned
-  at the dock's top: the asker, the question or "Report v<n>" with its "Open" link, the text, and the message box;
-  the thread shows a one-line mark where that entry stands. Otherwise the box sits at the dock's foot. One box at a
-  time (its words are the dock's, so they survive the move); it takes focus entering the card when nothing holds
-  focus or focus was in the dock, and moving back to the foot when nothing holds focus.
+  out (the steer and its reply belong to the unit). An entry awaiting the human (`awaitsHuman`: the launch ping
+  excepted) is drawn where it stands with the waiting emphasis: border `status-waiting`, a `status-waiting-bg` tint,
+  "waiting for you". The one message box stays at the dock's foot, never moved or remounted. While the run runs and
+  `openQuery(entries)` holds an entry (`answering`: the latest question or report with `open` true and a
+  `query_id`, never the launch ping), the box's placeholder reads "Answer <sender>…" and its line "Enter answers
+  <sender>". That entry's element in the thread is watched by one `IntersectionObserver` (root: the thread's
+  scroller), made anew when `answering.seq` changes, its view reset to "in view"; reported out of view, a chip
+  directly above the box, button "<sender> asks · jump" or "<sender> filed a report · jump" (sender "the root" when
+  none), scrolls the entry into view (`scrollIntoView`); in view, no chip. The chip holds no link: a report's
+  "Open" link stays on its entry.
 - The message box: textbox "Message" and button "Send" (Enter sends, Shift+Enter a newline). Plain text answers
-  the pinned entry by its `query_id` (none pinned: an inline hint, nothing sent); words begun while one query was
-  pinned never answer another that replaced it: the first Send then shows a hint and sends nothing, the next
-  answers the query now pinned. "/" typed into the empty box opens
+  the open entry by its `query_id` (none open: an inline hint, nothing sent); words begun while one query was
+  open never answer another that replaced it (`typedFor`): the first Send then shows a hint and sends nothing, the
+  next answers the query now open. "/" typed into the empty box opens
   the palette holding "/" (`usePalette.setOpen(true, '/')`), not inserted in the box: the command typed on lands in
   the palette, whose first item runs it (call C-1); erasing that "/" closes the palette and focus returns to the box.
   A command sent from the box, or the palette's "Run <text>", goes through one handler, `runCommand`
@@ -638,7 +642,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
 Run-view names (plan §4b, as built): region "Team map", region "Overseer", region "Session <instance>" (the
 floating panel) with heading <instance>, tabs "Activity", "Brief", "Details", tool-call buttons
 (`aria-expanded`), "Brief received", "Show raw" (`aria-pressed`), "System prompt" (`aria-expanded`), "Steer
-<instance>" (textbox and button) with its reply `role="status"`, and "Close session"; region "Conversation" with region "Needs you" (while pinned), textbox "Message", button "Send", separators
+<instance>" (textbox and button) with its reply `role="status"`, and "Close session"; region "Conversation" with button "<sender> asks · jump" or "<sender> filed a report · jump" (while the open entry is out of view), textbox "Message", button "Send", separators
 "Run <state> at <time>", an inline hint `role="status"`; top bar buttons "Report v<n>" (menuitems
 "report.html|pdf|tex"), "Resume", "Stop", "Commands"; dialog "Commands" (combobox, options "Run <text>", "Ask
 status", "Stop run", "Resume run", "Open report v<n>", "<instance> …", "Steer <instance>…", "Light theme", "Dark
@@ -721,7 +725,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `LinkPanel`, `linkPanelLabel`, `briefOf` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
-| `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread, Needs you, the message box and commands |
+| `Dock`, `DockProps`, `openQuery`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread (the open entry marked waiting), the jump chip, the message box and commands |
 | `FloatingPanel`, `FloatingPanelProps`, `useWide` | common/FloatingPanel.tsx | a panel's frame: header, back or close control, Escape, focus back; `xl` or wider |
 | `PanelSplit`, `PanelSplitProps` | common/PanelSplit.tsx | the map, the open panel and the dock: a resizable split from `xl`, the panel in the dock's place below |
 | `usePalette`, `PaletteState` | store/palette.ts | whether the command palette is open, and its text |
@@ -919,3 +923,8 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   run to confirm.", empty coder and CI panels, the overseer tooltip, seat help lines and caps, the launch toasts,
   "Select a seat to edit it"); a refused resume ends "Resuming…" on the notice's `refused` mark, not on its words.
   Types regenerated.
+- 2026-12-17 — Module ui_dock: the "Needs you" card is gone (the user's ruling). An open question or report stays
+  in the thread where it was asked, marked waiting (border `status-waiting`, `status-waiting-bg` tint, "waiting
+  for you"); the one message box stays at the dock's foot, never moved, naming whom it answers; scrolled out of
+  view (an `IntersectionObserver` on the open entry), a chip above the box, "<sender> asks · jump" or "<sender>
+  filed a report · jump", scrolls it back. `NeedsYou`, `PinnedMark` and the box's move and focus effect removed.

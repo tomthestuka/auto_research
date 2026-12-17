@@ -1,15 +1,16 @@
 // The run's dock (module ui_attention, row A; on row R's conversation panel): the run level, always beside the map
 // and never tabbed with a unit. Region "Conversation": the thread with the human in the ledger's order (the root's
 // questions and reports, the human's replies with the front-end each came by, notices, and the run's own lines as
-// dividers; a steer's lines stay with the unit, in its inspector), and one message box. While a question or a
-// report awaits the human (`openQuery`), it is pinned at the top as region "Needs you", holding the message box;
-// otherwise the box sits at the dock's foot: one box at a time (main's ruling 2). Plain text answers the pinned
-// entry by its query id; "/" in the empty box opens the command palette holding "/" (call C-1: a command typed on
+// dividers; a steer's lines stay with the unit, in its inspector), and one message box, always at the dock's foot.
+// While a question or a report awaits the human (`openQuery`), it stays in the thread where it was asked, marked
+// waiting, and the box names whom it answers; scrolled out of view, a chip above the box leads back to it (module
+// ui_dock, the user's ruling 2026-12-17). Plain text answers the open entry by its query id; "/" in the empty box
+// opens the command palette holding "/" (call C-1: a command typed on
 // lands there); a command sent from the box runs through `runCommand` (run/command.ts), the palette's handler too:
 // `/status [q]` asks, `/stop` confirms, `/steer <agent> <text>` opens that agent's inspector with the words in its
 // steer box, unsent (main's ruling 3); its hints show under the box. Which entry is open is the server's flag; the
 // browser only picks the latest.
-import { ArrowUp, CircleCheck, ExternalLink, MessageCircleQuestion, MessagesSquare, Pin, Scale, Send } from 'lucide-react'
+import { ArrowUp, CircleCheck, ExternalLink, MessageCircleQuestion, MessagesSquare, Scale, Send } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { answer, reportUrl, status } from '@/api/client'
 import { Segments } from '@/common/Segments'
@@ -86,17 +87,6 @@ function RunDivider({ e }: { e: ConversationEntry }) {
   )
 }
 
-/** Where the pinned entry stands in the thread: one line, its words in the "Needs you" card above. */
-function PinnedMark({ e }: { e: ConversationEntry }) {
-  return (
-    <p className="flex items-center justify-center gap-1.5 text-[11.5px] text-muted-foreground">
-      <Pin aria-hidden="true" className="size-3" />
-      {e.sender ?? 'the root'}'s {e.kind === 'report' ? 'report' : 'question'} is pinned above
-      <span className="font-mono text-[10px] opacity-70">{clock(e.at)}</span>
-    </p>
-  )
-}
-
 function ReportLink({ runId, version, className }: { runId: string; version: number; className?: string }) {
   return (
     <a
@@ -111,6 +101,8 @@ function ReportLink({ runId, version, className }: { runId: string; version: num
 }
 
 function Entry({ runId, e }: { runId: string; e: ConversationEntry }) {
+  // the waiting emphasis: an entry awaiting the human, the launch ping excepted (answered on the run's channel)
+  const waiting = awaitsHuman(e) && 'border-status-waiting bg-status-waiting-bg'
   switch (e.kind) {
     case 'run':
       return <RunDivider e={e} />
@@ -129,7 +121,7 @@ function Entry({ runId, e }: { runId: string; e: ConversationEntry }) {
           </span>
           <div className="min-w-0 flex-1">
             <Who name={e.sender ?? 'agent'} at={e.at} extra={e.open ? (e.sender === LAUNCH_PING ? <OnChannel /> : <Waiting />) : e.open === false ? <span className="text-[10.5px]">answered</span> : null} />
-            <div className={cn('rounded-2xl rounded-tl-md border bg-card px-3.5 py-2.5', e.open && 'border-status-waiting/60')}>
+            <div className={cn('rounded-2xl rounded-tl-md border bg-card px-3.5 py-2.5', waiting)}>
               <Segments segments={e.text} />
             </div>
           </div>
@@ -143,7 +135,7 @@ function Entry({ runId, e }: { runId: string; e: ConversationEntry }) {
           </span>
           <div className="min-w-0 flex-1">
             <Who name={e.sender ?? 'unit'} at={e.at} extra={e.open ? <Waiting /> : null} />
-            <div className={cn('overflow-hidden rounded-2xl rounded-tl-md border bg-card', e.open && 'border-status-waiting/60')}>
+            <div className={cn('overflow-hidden rounded-2xl rounded-tl-md border bg-card', waiting)}>
               <div className="flex items-center gap-2 border-b bg-muted/40 px-3.5 py-2">
                 <CircleCheck aria-hidden="true" className="size-4 text-status-filed" />
                 <span className="text-[12px] font-medium">Report{e.version != null ? ` v${e.version}` : ''}</span>
@@ -173,37 +165,6 @@ function Entry({ runId, e }: { runId: string; e: ConversationEntry }) {
   return null
 }
 
-/** The pinned card: who waits, what they asked or filed, and the message box. */
-function NeedsYou({ runId, e, children }: { runId: string; e: ConversationEntry; children: React.ReactNode }) {
-  const report = e.kind === 'report'
-  return (
-    <section
-      aria-label="Needs you"
-      className="m-3 mb-0 flex max-h-[60%] shrink-0 flex-col overflow-hidden rounded-xl border border-status-waiting/60 bg-card shadow-[0_0_0_3px_var(--status-waiting-bg)]"
-    >
-      <div className="flex shrink-0 items-center gap-2 bg-status-waiting-bg px-3.5 py-2 text-[12px] text-status-waiting-fg">
-        <MessageCircleQuestion aria-hidden="true" className="size-4 shrink-0" />
-        <span className="shrink-0 font-semibold whitespace-nowrap">Needs you</span>
-        <span aria-hidden="true">·</span>
-        <span className="min-w-0 truncate">
-          <span className="font-medium">{e.sender ?? 'the root'}</span> {report ? 'filed a report' : 'asks'}
-        </span>
-        <span className="ml-auto shrink-0 font-mono text-[10.5px] tabular-nums opacity-80">{clock(e.at)}</span>
-      </div>
-      {report && (
-        <div className="flex shrink-0 items-center gap-2 border-b px-3.5 py-2">
-          <CircleCheck aria-hidden="true" className="size-4 text-status-filed" />
-          <span className="text-[12px] font-medium">Report{e.version != null ? ` v${e.version}` : ''}</span>
-          {e.version != null && <ReportLink runId={runId} version={e.version} className="ml-auto" />}
-        </div>
-      )}
-      {/* a report can run long: it scrolls inside the card, so the box stays in view */}
-      <Segments segments={e.text} className="min-h-0 overflow-y-auto px-3.5 py-2.5 [overflow-wrap:anywhere]" />
-      <div className="shrink-0 px-2.5 pb-2.5">{children}</div>
-    </section>
-  )
-}
-
 export interface DockProps {
   run: RunListItem
   entries: ConversationEntry[]
@@ -224,39 +185,38 @@ export interface DockProps {
 export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHint, handed = null }: DockProps) {
   const running = run.state === 'running'
   const open = openQuery(entries)
-  // only a running run can take an answer: a run not running draws every entry in the thread
-  const pinned = running ? open : undefined
+  // only a running run can take an answer: the entry the box answers
+  const answering = running ? open : undefined
   // a steer's lines go to the inspector of the unit it names; one naming no unit the run holds (refused, or its
   // target unknown) stays in the thread, so no words are lost (review ui_attention.md finding 2)
   const thread = entries.filter((e) => e.command !== 'steer' || !e.to || !Object.hasOwn(units, e.to))
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
-  const dock = useRef<HTMLElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
+  /** The open entry's element in the thread, which the chip scrolls into view. */
+  const openEntry = useRef<HTMLDivElement>(null)
+  /** Whether the open entry is in the thread's view: no chip until the observer reports it out. */
+  const [inView, setInView] = useState(true)
   /** The query the box's words were begun against (null: none was open), so words typed for one question never
-   *  answer the next one that replaced it in the card. */
+   *  answer the next one that replaced it. */
   const typedFor = useRef<string | null>(null)
-  const placement = pinned ? 'card' : 'foot'
-  const placed = useRef<string | null>(null)
 
   // a block body: Chromium's scrollIntoView answers a Promise, which an arrow would hand React as a cleanup
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })
   }, [thread.length])
 
-  // The box moves between the card and the foot (one box, remounted there; its words are this component's). It
-  // takes focus entering the card when nothing else holds focus or focus was in the dock, and on moving back to
-  // the foot when nothing holds focus (it was in the card that went); never on the page's first draw at the foot.
+  // one observer, on the open entry only, made anew when another entry opens
   useEffect(() => {
-    const before = placed.current
-    placed.current = placement
-    if (before === placement) return
-    const active = document.activeElement
-    const idle = active === null || active === document.body
-    const inDock = active !== null && dock.current?.contains(active) === true
-    if (placement === 'card' ? idle || inDock : before !== null && idle) box.current?.focus()
-  }, [placement])
+    setInView(true)
+    const target = openEntry.current
+    if (!target) return
+    const observer = new IntersectionObserver(([seen]) => setInView(seen.isIntersecting), { root: scroller.current })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [answering?.seq])
 
   /** Sends `request` and shows the reply. The box is emptied only when the server took the request (`ok`) and the box still holds the text
    *  sent (`sent`), so a refused text stays to be resent and words typed meanwhile are kept. */
@@ -296,7 +256,7 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
     if (!open?.query_id) return setHint(`Nothing is waiting for your answer. ${COMMAND_WORDS}`)
     const queryId = open.query_id
     if (typedFor.current !== null && typedFor.current !== queryId) {
-      // the question changed under the words: shown, not sent; the next Send answers the one now pinned
+      // the question changed under the words: shown, not sent; the next Send answers the one now open
       typedFor.current = queryId
       return setHint(`${open.sender ?? 'The root'} ${open.kind === 'report' ? 'filed a new report' : 'asked a new question'} while you typed. Read it, then press Enter again to answer it.`)
     }
@@ -317,14 +277,14 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
     ? run.state === 'finished'
       ? 'This run has finished; its conversation is read-only. Start a new run to ask more.'
       : 'The run is not running. Resume it to answer, steer or ask its status.'
-    : pinned
-      ? `Answer ${pinned.sender ?? 'the question'}…`
+    : answering
+      ? `Answer ${answering.sender ?? 'the question'}…`
       : 'Type / for commands'
 
   const composer = (
     <div className={cn(
       'rounded-xl border bg-card shadow-xs focus-within:ring-2 focus-within:ring-ring/40',
-      pinned && 'border-status-waiting/60',
+      answering && 'border-status-waiting/60',
       // not running: the read-only text as a quiet strip, its disabled controls faint
       !running && 'border-transparent bg-transparent shadow-none [&_button:disabled]:opacity-35 [&_textarea]:min-h-0 [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:text-[12.5px] [&_textarea:disabled]:cursor-default [&_textarea:disabled]:opacity-100',
     )}>
@@ -359,7 +319,7 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
       />
       <div className="flex items-center gap-1 px-2 pb-2">
         <span className="pl-1 text-[11px] text-muted-foreground">
-          {running ? (pinned ? `Enter answers ${pinned.sender ?? 'the open question'}` : 'Type / for commands · ⌘K') : ''}
+          {running ? (answering ? `Enter answers ${answering.sender ?? 'the open question'}` : 'Type / for commands · ⌘K') : ''}
         </span>
         <Button size="icon-sm" className="ml-auto rounded-lg" disabled={!running || busy || !text.trim()} onClick={send} aria-label="Send">
           <ArrowUp />
@@ -367,30 +327,13 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
       </div>
     </div>
   )
-  const below = (
-    <>
-      {hint && (
-        <p id="dock-hint" role="status" className="mt-1.5 px-1 text-[11.5px] leading-snug text-status-waiting-fg">{hint}</p>
-      )}
-      {running && run.channel === 'telegram' && (
-        <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">You can also answer on Telegram. The first answer counts, and answers here are copied there.</p>
-      )}
-    </>
-  )
-
   return (
-    <aside ref={dock} className="flex w-[360px] shrink-0 flex-col border-l bg-background xl:w-[440px]">
+    <aside className="flex w-[360px] shrink-0 flex-col border-l bg-background xl:w-[440px]">
       <section aria-label="Conversation" className="flex h-full min-h-0 flex-col">
         <h2 className="flex h-11 shrink-0 items-center gap-1.5 border-b px-4 text-[13px] font-medium">
           <MessagesSquare aria-hidden="true" className="size-4 text-muted-foreground" /> Conversation
         </h2>
-        {pinned && (
-          <NeedsYou runId={run.id} e={pinned}>
-            {composer}
-            {below}
-          </NeedsYou>
-        )}
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
+        <div ref={scroller} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
           {thread.every((e) => e.kind === 'run') && (
             // the scroller spaces its children by 1.25rem, the end marker included: the empty state leaves room for it
             <div className="grid h-[calc(100%-1.25rem)] place-items-center">
@@ -401,15 +344,35 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
               </div>
             </div>
           )}
-          {thread.map((e) => (pinned && e.seq === pinned.seq ? <PinnedMark key={e.seq} e={e} /> : <Entry key={e.seq} runId={run.id} e={e} />))}
+          {thread.map((e) => (
+            <div key={e.seq} ref={e.seq === answering?.seq ? openEntry : undefined}>
+              <Entry runId={run.id} e={e} />
+            </div>
+          ))}
           <div ref={end} />
         </div>
-        {!pinned && (
-          <div className={cn('border-t p-3', running ? 'bg-background' : 'bg-muted/30')}>
-            {composer}
-            {below}
-          </div>
-        )}
+        <div className={cn('border-t p-3', running ? 'bg-background' : 'bg-muted/30')}>
+          {answering && !inView && (
+            <button
+              type="button"
+              onClick={() => openEntry.current?.scrollIntoView({ block: 'nearest' })}
+              className="mb-2 flex w-full items-center gap-1.5 rounded-lg border border-status-waiting/60 bg-status-waiting-bg px-2.5 py-1 text-left text-[12px] text-status-waiting-fg"
+            >
+              <MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="min-w-0 truncate">
+                <span className="font-medium">{answering.sender ?? 'the root'}</span>
+                {` ${answering.kind === 'report' ? 'filed a report' : 'asks'} · jump`}
+              </span>
+            </button>
+          )}
+          {composer}
+          {hint && (
+            <p id="dock-hint" role="status" className="mt-1.5 px-1 text-[11.5px] leading-snug text-status-waiting-fg">{hint}</p>
+          )}
+          {running && run.channel === 'telegram' && (
+            <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">You can also answer on Telegram. The first answer counts, and answers here are copied there.</p>
+          )}
+        </div>
       </section>
     </aside>
   )

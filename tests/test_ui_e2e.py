@@ -184,10 +184,11 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
 
         # E2-4: the root's question reaches the page; the answer reaches the root.
         # ui_attention row A: the dock holds the thread beside the inspector (no tab to go back to); the open
-        # question is pinned as "Needs you", the run's sidebar entry and the page's title carry it
+        # question stays in the thread marked "waiting for you" (ui_dock), the run's sidebar entry and the page's
+        # title carry it
         conversation = page.get_by_role("region", name="Conversation")
-        needs = conversation.get_by_role("region", name="Needs you")
-        expect(needs.get_by_text(re.compile("Which energy band"))).to_be_visible(timeout=60_000)
+        expect(conversation.get_by_text(re.compile("Which energy band"))).to_be_visible(timeout=60_000)
+        expect(conversation.get_by_text("waiting for you")).to_be_visible()
         expect(page.get_by_role("navigation", name="Runs").get_by_role("link", name=re.compile("needs you"))).to_be_visible()
         expect(page).to_have_title(re.compile(r"^\(1\) auto_research$"))
         answer = "Use 2-8 keV and report the ratio."
@@ -234,9 +235,9 @@ def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, br
         conversation = page.get_by_role("region", name="Conversation")
         expect(conversation.get_by_role("textbox", name="Message")).to_be_enabled(timeout=120_000)
         crew.wait_for(run_id, "run.human.sent")
-        # the page holds the report open before it answers it (the stream may trail the ledger): pinned as
-        # "Needs you" (ui_attention row A); the run's stop and resume are dividers in the thread (rows SV, A)
-        expect(conversation.get_by_role("region", name="Needs you")).to_be_visible(timeout=60_000)
+        # the page holds the report open before it answers it (the stream may trail the ledger): marked
+        # "waiting for you" in the thread (ui_dock); the run's stop and resume are dividers in the thread (rows SV, A)
+        expect(conversation.get_by_text("waiting for you")).to_be_visible(timeout=60_000)
         expect(conversation.get_by_role("separator", name=re.compile("Run stopped"))).to_be_visible()
         expect(conversation.get_by_role("separator", name=re.compile("Run resumed"))).to_be_visible()
         conversation.get_by_role("textbox", name="Message").fill("done")
