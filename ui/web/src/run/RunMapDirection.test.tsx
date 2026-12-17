@@ -15,7 +15,7 @@ function placed(map: HTMLElement): Record<string, { x: number; y: number }> {
 }
 
 describe('row H4 — the run map reads top to bottom', () => {
-  test.fails('H4 every agent on the run map sits below its parent', async () => {
+  test('H4 every agent on the run map sits below its parent', async () => {
     await openRun('/runs/r-live')
     const map = await teamMap()
     const tree = f.units.filter((u) => (u.kind === 'unit' || u.kind === 'colead') && u.parent)
@@ -24,7 +24,7 @@ describe('row H4 — the run map reads top to bottom', () => {
     for (const u of tree) expect(at[u.instance].y, `${u.instance} below ${u.parent}`).toBeGreaterThan(at[u.parent as string].y)
   })
 
-  test.fails('H4 an edge leaves a parent at its bottom and enters a child at its top', async () => {
+  test('H4 an edge leaves a parent at its bottom and enters a child at its top', async () => {
     await openRun('/runs/r-live')
     const map = await teamMap()
     await vi.waitFor(() => expect(map.querySelector('.react-flow__node[data-id="analyst_lead"]')).not.toBeNull())

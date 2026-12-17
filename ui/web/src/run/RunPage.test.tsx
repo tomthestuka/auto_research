@@ -1,6 +1,6 @@
 // Row R: the run page (R1–R8), on the mockup's layout (ui/mockup, approved 2026-12-07): a header with the question,
 // state, cost, Report (a menu of versions), Resume (when the server marks the run resumable) and Stop; the instance
-// tree left to right with the overseer as a card beside it; a side panel showing the Conversation or, once a unit
+// tree top to bottom with the overseer as a card beside it; a side panel showing the Conversation or, once a unit
 // is clicked, that unit's session as a tab with "Steer <unit>". The conversation has one message box: plain text
 // answers the open question; "/" opens the commands /status, /steer, /stop. Driven through the app at
 // /runs/<id>; the stream sends the server's snapshot.

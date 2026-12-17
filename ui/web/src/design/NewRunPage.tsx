@@ -342,7 +342,7 @@ function TeamMap() {
     if (match) select(Number(match[1]))
   }, [select])
   return (
-    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" direction="TB" live={false} beside={selected !== null && wide} />
+    <AgentMap nodes={nodes} edges={edges} selected={selected === null ? null : seatNodeId(selected)} onSelect={onSelect} label="Team map" live={false} beside={selected !== null && wide} />
   )
 }
 const NO_PROBLEMS: Problem[] = []

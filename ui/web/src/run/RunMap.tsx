@@ -1,5 +1,5 @@
 // The run's instance tree (row R, after ui/mockup's instance-map.tsx): every team unit and co-lead the stream sent,
-// left to right under its parent; the overseer as a small chip at the map's top left (it reviews every spawn and
+// top to bottom, each below its parent; the overseer as a small chip at the map's top left (it reviews every spawn and
 // holds no edge); a status legend listing the states the tree holds, with counts; a banner naming a state that is
 // not running, beside the chip. The unit whose question or report waits for the human is marked (`attention`); the
 // agent's panel is a pane of its own beside the map (`PanelSplit`), `beside` telling the fit so.
@@ -154,7 +154,7 @@ export function RunMap({ run, units, links = [], selected, onSelect, asker = nul
   const shown = STATUSES.filter((st) => counts[st])
   return (
     <div className="relative h-full min-w-0 flex-1 bg-canvas">
-      <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={onSelect} label="Team map" direction="LR" live={live} beside={beside} />
+      <AgentMap nodes={nodes} edges={edges} selected={selected} onSelect={onSelect} label="Team map" live={live} beside={beside} />
       {/* top: the overseer chip at the left, the banner centred in the room beside it */}
       <div className="pointer-events-none absolute top-3 right-3 left-3 z-10 flex items-start gap-3">
         {overseer && (
