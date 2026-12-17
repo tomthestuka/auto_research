@@ -31,26 +31,26 @@ async function details(unit: object) {
 const recorded = { ...f.unitById('a1'), provider: 'anthropic', model_id: 'claude-opus-5', runtime: 'claude-agent-sdk' }
 
 describe('row H3 — the harness beside the model string', () => {
-  test.fails('H3 Details: the Model row reads provider · model id · harness, and no row is named Runtime', async () => {
+  test('H3 Details: the Model row reads provider · model id · harness, and no row is named Runtime', async () => {
     const { details: d } = await details(recorded)
     await waitFor(() => expect(fact(d, 'Model')).toBe('anthropic · claude-opus-5 · claude-agent-sdk'))
     expect(fact(d, 'Runtime')).toBeNull()
     expect(fact(d, 'Member')).toBe('analyst/m')
   })
 
-  test.fails('H3 Details of an old run: the model string alone, no filler for the harness', async () => {
+  test('H3 Details of an old run: the model string alone, no filler for the harness', async () => {
     const { details: d } = await details({ ...recorded, runtime: null })
     await waitFor(() => expect(fact(d, 'Model')).toBe('anthropic · claude-opus-5'))
     expect(d).not.toHaveTextContent(/not recorded/)
     expect(fact(d, 'Runtime')).toBeNull()
   })
 
-  test.fails('H3 Details before the first turn: the harness its spawn named follows "not recorded" for the model', async () => {
+  test('H3 Details before the first turn: the harness its spawn named follows "not recorded" for the model', async () => {
     const { details: d } = await details({ ...recorded, provider: null, model_id: null })
     await waitFor(() => expect(fact(d, 'Model')).toBe('not recorded · claude-agent-sdk'))
   })
 
-  test.fails('H3 the map\'s hover of an agent adds its harness after its member, the same way', () => {
+  test('H3 the map\'s hover of an agent adds its harness after its member, the same way', () => {
     const unit = (runtime: string | null): UnitUpdate => ({
       instance: 'a1', parent: null, kind: 'unit', definition: 'analyst', model: 'analyst/m', runtime,
       status: 'working', cost_usd: 0, can_steer: true,
@@ -66,14 +66,14 @@ describe('row H3 — the harness beside the model string', () => {
     cost_usd: 0.25, commit: null, call: 'c1', brief_index: 1, last_seq: 51, submissions: [],
   }
 
-  test.fails('H3 a link\'s map hover names its coder\'s harness after the coder', () => {
+  test('H3 a link\'s map hover names its coder\'s harness after the coder', () => {
     const { nodes } = treeOf([], true, null, [LINK as unknown as LinkUpdate])
     expect(nodes.find((n) => n.id === linkNodeId(LINK_ID))?.sublabel).toBe('deepseek-flash · openai-codex · research_toolkit')
     const { nodes: old } = treeOf([], true, null, [{ ...LINK, runtime: null } as unknown as LinkUpdate])
     expect(old.find((n) => n.id === linkNodeId(LINK_ID))?.sublabel).toBe('deepseek-flash · research_toolkit')
   })
 
-  test.fails('H3 a link\'s panel names its coder\'s harness in its header and its Coder row', async () => {
+  test('H3 a link\'s panel names its coder\'s harness in its header and its Coder row', async () => {
     server.use(http.get('*/api/runs/r-live/links/:link/activity', () => HttpResponse.json({ link: LINK_ID, entries: [] })))
     const { conn } = await openRun('/runs/r-live?link=' + encodeURIComponent(LINK_ID))
     conn.send('link', 300, LINK)
