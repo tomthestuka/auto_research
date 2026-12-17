@@ -248,6 +248,46 @@ def test_the_run_map_reads_top_to_bottom_and_an_agents_details_name_its_harness(
         expect(model).to_have_text(re.compile(r"\S · auto_research$"), timeout=60_000)
         expect(session.locator("dt", has_text=re.compile(r"^Runtime$"))).to_have_count(0)
 
+
+@pytest.mark.xfail(strict=True, reason="row H5 of ui_harness: an agent's panel lists the steers the human sent it, "
+                                       "from the ledger")
+def test_a_steer_stays_in_the_agents_activity_after_switching_panels_and_reloading(tmp_path, monkeypatch, browser):
+    """Module ui_harness row H5 (the user's report of 2026-12-17: a steer looked dropped once they switched panels)
+    on the ``ui_watch`` run: a steer sent from ``ui_worker``'s panel is listed in its Activity with its state; after
+    opening the root's panel and coming back, and after reloading the page, it is still listed. Its state is queued
+    or delivered by then (the worker's held call reads it at the run's pace, so which one is the run's); the queued
+    state across a switch is pinned deterministically in ``ui/web/src/run/Steers.test.tsx``."""
+    from tests.ui_e2e import site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_watch")
+    run_id = crew.launch(QUESTION)
+    with site(crew) as ui:
+        page = ui.open(browser, f"/runs/{run_id}")
+        expect(_node(page, "ui_worker")).to_be_visible(timeout=60_000)
+        _node(page, "ui_worker").click()
+        session = page.get_by_role("region", name="Session ui_worker")
+        steer = "Use the 2-8 keV band for every ratio."
+        session.get_by_role("textbox", name="Steer ui_worker").fill(steer)
+        session.get_by_role("button", name="Steer ui_worker").click()
+        crew.wait_for(run_id, "inbox.put", text=steer)
+        state = re.compile(r"Queued: delivered at the agent's next step|Delivered")
+        listed = session.get_by_role("tabpanel").get_by_text(steer, exact=True)
+        expect(listed).to_be_visible(timeout=60_000)
+
+        _node(page, "reviewer").click()
+        expect(page.get_by_role("region", name="Session reviewer")).to_be_visible()
+        expect(page.get_by_text(steer, exact=True)).to_have_count(0)
+        _node(page, "ui_worker").click()
+        session = page.get_by_role("region", name="Session ui_worker")
+        expect(session.get_by_role("tabpanel").get_by_text(steer, exact=True)).to_be_visible(timeout=60_000)
+        expect(session.get_by_role("tabpanel")).to_contain_text(state)
+
+        page.reload()
+        session = page.get_by_role("region", name="Session ui_worker")
+        expect(session.get_by_role("tabpanel").get_by_text(steer, exact=True)).to_be_visible(timeout=60_000)
+        expect(session.get_by_role("tabpanel")).to_contain_text(state)
+
 # ── stop, resume ────────────────────────────────────────────────────────────────────────────
 
 
