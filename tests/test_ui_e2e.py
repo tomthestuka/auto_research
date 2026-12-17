@@ -270,21 +270,24 @@ def test_a_steer_stays_in_the_agents_activity_after_switching_panels_and_reloadi
         session.get_by_role("button", name="Steer ui_worker").click()
         crew.wait_for(run_id, "inbox.put", text=steer)
         state = re.compile(r"Queued: delivered at the agent's next step|Delivered")
-        listed = session.get_by_role("tabpanel").get_by_text(steer, exact=True)
-        expect(listed).to_be_visible(timeout=60_000)
+        expect(session.get_by_role("tabpanel").get_by_text(steer, exact=True)).to_be_visible(timeout=60_000)
+
+        def its_item(session):
+            """The steer's own list item in the region "Steers you sent" (other text in the panel is not it)."""
+            return session.get_by_role("region", name="Steers you sent").get_by_role("listitem").filter(has_text=steer)
 
         _node(page, "reviewer").click()
         expect(page.get_by_role("region", name="Session reviewer")).to_be_visible()
         expect(page.get_by_text(steer, exact=True)).to_have_count(0)
         _node(page, "ui_worker").click()
         session = page.get_by_role("region", name="Session ui_worker")
-        expect(session.get_by_role("tabpanel").get_by_text(steer, exact=True)).to_be_visible(timeout=60_000)
-        expect(session.get_by_role("tabpanel")).to_contain_text(state)
+        expect(its_item(session)).to_have_count(1, timeout=60_000)
+        expect(its_item(session)).to_contain_text(state)
 
         page.reload()
         session = page.get_by_role("region", name="Session ui_worker")
-        expect(session.get_by_role("tabpanel").get_by_text(steer, exact=True)).to_be_visible(timeout=60_000)
-        expect(session.get_by_role("tabpanel")).to_contain_text(state)
+        expect(its_item(session)).to_have_count(1, timeout=60_000)
+        expect(its_item(session)).to_contain_text(state)
 
 # ── stop, resume ────────────────────────────────────────────────────────────────────────────
 
