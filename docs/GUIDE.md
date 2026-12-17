@@ -73,7 +73,8 @@ environments, a no-fabrication scan, the tool's structure and declared return va
 tests (run twice) and the earlier fast tests, and runs the CI jobs the toolkit declares in its own
 `ci.yaml`. A co-lead from a different model vendor than the coder then reviews it, with a shell of its own
 over the submitted code (no network, a throwaway test store) to run its tests and try the tool. Only a change
-that passes both is committed, one commit per tool, on the authoring branch. By default the
+that passes both is committed, one commit per tool, on the authoring branch. The runtime never
+reaches the toolkit's trusted branch: you review the authoring branch and merge it yourself. By default the
 coordinating analyst may start coding work; any unit whose grant names a toolkit (`author_tools`) may too. Each run
 has a credit budget per toolkit (`tool_author_cap`), and parallel links land one at a time.
 
