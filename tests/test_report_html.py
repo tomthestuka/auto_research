@@ -847,7 +847,8 @@ def test_no_letter_is_drawn_before_a_box_or_a_class_tag():
     from auto_research.report.html import _CSS
 
     rules = re.findall(r"([^{}]+)\{([^{}]*)\}", _CSS)
-    assert [sel.strip() for sel, _ in rules if "::before" in sel and re.search(r"\.(box|tag)\b", sel)] == []
+    assert [sel.strip() for sel, body in rules
+            if "content:" in body and re.search(r"\.(box|tag)\b|data-box", sel)] == []
     for box, style in (("evidence", "solid"), ("choice", "dashed"), ("fixed", "dotted"), ("paper", "double")):
         assert f".box-{box}{{--b:var(--box-{box});--bb:var(--box-{box}-bg);--bs:{style}}}" in _CSS
 

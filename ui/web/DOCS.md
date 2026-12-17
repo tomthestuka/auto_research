@@ -134,7 +134,7 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   each box segment as a `ValueBox`: the segments are joined into one markdown text in which each box is a token
   `U+E000 <nonce>:<index> U+E001` (private-use characters, which markdown gives no meaning, so a token survives in
   prose, emphasis, a code span, a code block or after `!`); a rehype step after streamdown's sanitiser turns each
-  token into an `arbox` element, drawn as a `ValueBox` (the mockup's: colour, background and border as report.html, no class letter,
+  token into an `arbox` element, drawn as a `ValueBox` (after the mockup's, without its class letter, user ruling 2026-12-17: colour, background and border as report.html,
   a tooltip with the kind, its meaning, the handle and a paper value's locator, which are also its accessible
   description). The nonce is random per mount, so text a model wrote cannot pose
   as a box; raw HTML in a text passes the sanitiser, which drops `data-*` attributes
