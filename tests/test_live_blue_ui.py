@@ -420,9 +420,10 @@ def test_a_real_run_is_launched_watched_steered_stopped_and_resumed_from_the_bro
                     break
                 open_q = [q for q in run_access.open_questions(run_id) if q.open and q.kind == "question"]
                 if open_q and not answered_query:
-                    talk = _conversation(page)
-                    talk.get_by_role("textbox", name="Message").fill(ANSWER)
-                    talk.get_by_role("button", name="Send").click()
+                    # module announce: answered in the asker's panel through its Reply (the dock tells the team)
+                    from tests.ui_e2e import reply_to
+
+                    reply_to(page, open_q[0].asked_by, ANSWER)
                     reply, rows = _wait(run_id, lambda rows: [r for r in _events(rows, "channel.reply")
                                                               if (r.get("data") or {}).get("source") == "ui"],
                                         timeout=120, cap=1e9)

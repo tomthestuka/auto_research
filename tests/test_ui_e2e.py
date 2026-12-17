@@ -136,7 +136,7 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
     """E2-2, E2-3, E2-4, E2-10 on one run (``ui_watch``): the root spawns ``ui_worker``, which runs its tool and
     holds its next model call until it is steered (a ``/status`` asked meanwhile, answered by the status
     monitor); the root then asks the human and files once answered; the human ends the run."""
-    from tests.ui_e2e import site, team
+    from tests.ui_e2e import reply_to, site, team
 
     expect = _expect()
     crew = team(tmp_path, monkeypatch, "ui_watch")
@@ -204,9 +204,10 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         expect(conversation.get_by_text("waiting for you")).to_be_visible()
         expect(page.get_by_role("navigation", name="Runs").get_by_role("link", name=re.compile("needs you"))).to_be_visible()
         expect(page).to_have_title(re.compile(r"^\(1\) auto_research$"))
+        # module announce (the user's ruling 2026-12-17): the answer is written in the asker's panel, opened by the
+        # entry's Reply; the dock's box tells the team (was: the dock's box answered the open question)
         answer = "Use 2-8 keV and report the ratio."
-        conversation.get_by_role("textbox", name="Message").fill(answer)
-        conversation.get_by_role("button", name="Send").click()
+        reply_to(page, "reviewer", answer)
         reply = crew.wait_for(run_id, "channel.reply")
         assert reply["data"].get("source") == "ui"
         crew.wait_for(run_id, "model_turn", actor="reviewer", text=answer)
@@ -215,8 +216,7 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         # The root files; its report reaches the page; "done" ends the run.
         expect(_node(page, "reviewer")).to_have_attribute("data-status", re.compile("filed|waiting"), timeout=60_000)
         expect(conversation.get_by_text(re.compile("band ratio", re.I)).first).to_be_visible(timeout=60_000)
-        conversation.get_by_role("textbox", name="Message").fill("done")
-        conversation.get_by_role("button", name="Send").click()
+        reply_to(page, "reviewer", "done")
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
 
 
@@ -274,8 +274,8 @@ def test_a_steer_stays_in_the_agents_activity_after_switching_panels_and_reloadi
         expect(session.get_by_role("tabpanel").get_by_text(steer, exact=True)).to_be_visible(timeout=60_000)
 
         def its_item(session):
-            """The steer's own list item in the region "Steers you sent" (other text in the panel is not it)."""
-            return session.get_by_role("region", name="Steers you sent").get_by_role("listitem").filter(has_text=steer)
+            """The steer's own list item in the region "What you sent" (other text in the panel is not it)."""
+            return session.get_by_role("region", name="What you sent").get_by_role("listitem").filter(has_text=steer)
 
         _node(page, "reviewer").click()
         expect(page.get_by_role("region", name="Session reviewer")).to_be_visible()
@@ -296,7 +296,7 @@ def test_a_steer_stays_in_the_agents_activity_after_switching_panels_and_reloadi
 def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, browser):
     """E2-5, E2-6 (``ui_hold``): leg 1's root holds its model call; Stop behind its popover stops the run and
     its units; Resume behind its popover runs leg 2, whose root files; "done" finishes it."""
-    from tests.ui_e2e import site, team
+    from tests.ui_e2e import reply_to, site, team
 
     expect = _expect()
     crew = team(tmp_path, monkeypatch, "ui_hold")
@@ -323,8 +323,7 @@ def test_a_run_is_stopped_and_resumed_from_the_browser(tmp_path, monkeypatch, br
         expect(conversation.get_by_text("waiting for you")).to_be_visible(timeout=60_000)
         expect(conversation.get_by_role("separator", name=re.compile("Run stopped"))).to_be_visible()
         expect(conversation.get_by_role("separator", name=re.compile("Run resumed"))).to_be_visible()
-        conversation.get_by_role("textbox", name="Message").fill("done")
-        conversation.get_by_role("button", name="Send").click()
+        reply_to(page, "reviewer", "done")
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
         # Row LV6b-R: the launch and the resume went through the UI server's path (``run_access``): ``ui``.
         rows = crew.ledger(run_id)
