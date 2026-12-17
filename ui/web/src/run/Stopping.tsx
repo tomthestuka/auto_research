@@ -15,8 +15,8 @@ function words(step: StopStep): string {
   switch (step.kind) {
     case 'requested': return `Stop requested${step.source ? ` from ${step.source}` : ''}`
     case 'accepted': return `The run took /stop${text}`
-    case 'unit_ended': return `${step.unit ?? 'A unit'} ended${text}`
-    case 'link_closed': return `The coding pipeline of ${step.unit ?? 'a unit'} closed${text}`
+    case 'unit_ended': return `${step.unit ?? 'An agent'} ended${text}`
+    case 'link_closed': return `The coding pipeline of ${step.unit ?? 'an agent'} closed${text}`
     case 'notice': return step.text ?? 'Notice from the run'
     case 'ended': return `The run ended${text}`
   }

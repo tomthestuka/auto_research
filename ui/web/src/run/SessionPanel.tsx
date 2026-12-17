@@ -372,7 +372,7 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
           className="max-h-32 min-h-11 resize-none border-0 bg-transparent px-3 py-2.5 text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex items-center justify-between px-2 pb-2">
-          <span className="pl-1 text-[11px] text-muted-foreground">{reachable ? 'Direction, not evidence: it mints no receipt.' : ''}</span>
+          <span className="pl-1 text-[11px] text-muted-foreground">{reachable ? 'Guides the agent. It cannot be cited.' : ''}</span>
           <Button size="icon-sm" className="rounded-lg" disabled={!reachable || busy || !text.trim()} onClick={() => void send()} aria-label={name}>
             <ArrowUp />
           </Button>

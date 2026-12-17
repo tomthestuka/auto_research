@@ -425,7 +425,7 @@ so nothing of a draft outlives the page.
   Save).
 - Check posts `{request, topology, channel}`; an answer to an older draft (the revision moved) is not shown. Launch:
   an empty question toasts "Write a question first." and sends nothing; else it checks; an edit during that check
-  aborts ("The team or request changed while it was checked; press Launch again."); problems stop it; else it posts
+  aborts ("The team changed during the check. Select Launch again."); problems stop it; else it posts
   exactly the checked body: 201 navigates to `/runs/<id>` (the runs list refetched); 409 `Duplicate` opens
   `DuplicateDialog` (alertdialog: a line "Started <relative time>" from that run's listed `started` (none when absent;
   `common/relativeTime.ts` `relativeAgo(iso, now)`, `Intl.RelativeTimeFormat`, the app's one relative-time format), "Open it", "Launch as new run" posting the same body with `new_id: true`, "Resume
@@ -461,17 +461,18 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   while `running` (the page's one "Stop"). Both behind a `ConfirmPopover` ("Resume" / "Stop run"); resume →
   `resumeRun` (202), `reopenRunStream`, the run and runs-list queries refetched; stop → `stop`; a resume's refusal a
   toast (`showError`). **Stop in progress** (S2): the button reads "Stopping…" and is disabled while the run runs and the POST is in
-  flight or the stream's `stop` is `requested` or `stopping` (a run that ended is not stopping); a `role=status` named "Stop" reads "Sent to
-  the run; waiting for it to take /stop", then the route's own words (`TalkReply.text`, or the error's), and, after a
+  flight or the stream's `stop` is `requested` or `stopping` (a run that ended is not stopping); a `role=status` named "Stop" reads "Stop sent.
+  Waiting for the run to confirm.", then the route's own words (`TalkReply.text`, or the error's), and, after a
   failure (`ok: false`, 504 or any other), a "Retry stop" button; it is hidden while the stream's `stop` is `requested` or `stopping`
   (the card has the steps), and dropped when the stream's `stop` goes from a state to none (a resume, here or
   elsewhere) or the thread shows a `resumed` divider after the stop was sent. **Resume in progress**: "Resuming…" (disabled) from the confirmation until the thread holds a
   `run` divider with `run: resumed` whose seq is above the stream's last seq at the click (a divider from an earlier
   resume does not end it); a resume `resumeRun` refuses (a non-2xx) ends it with a toast, and so does a resume refused **after its 202**
   (`run.resume.refused`, or the process dying before `run.resume`): the wait ends when the stream reports the run not
-  running with a `run`/`end` event after the seq at the click (`runSeq`), or the thread holds a notice from the run
-  starting "Resume refused" after it; a toast then shows the run's words (the notice's), else "The run did not
-  resume." (the server folds no notice for `run.resume.refused` yet, so the state ends it). **Launching** (L3): while
+  running with a `run`/`end` event after the seq at the click (`runSeq`), or the thread holds a notice marked `run: refused`
+  (the server's fold of `run.resume.refused`; matched on the mark, never the words) after it; a toast then shows
+  the run's words (the notice's), else "The run did not resume." (a process dying before `run.resume` leaves no
+  notice, so the state ends it). **Launching** (L3): while
   `isLaunching`, the title is the question this browser launched (`useLaunchedQuestion`), else "Launching run <id>", the pill reads
   "Launching"; while the run has `neverStarted`, the map is replaced by `Launching`. A run that is no longer
   running and never started keeps `Launching` with "The run's process ended before it started." (`role=alert`; a
@@ -913,3 +914,8 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   the link (`link.call`, `link.brief_index`), not the first brief naming its tool; `useLinkActivity` fetches the whole
   once, then `?after=` when `link.last_seq` moves, merging by seq; the stop state `refused` is gone (the server's
   `ended`: the card reads "The run ended"). Types regenerated.
+- 2026-12-16 — Row C1 of ui_launch_nav: the user-facing text reads plainly and says "agent" where it said "unit" (the
+  dock's empty state and Telegram line, the steer hint, the stop and resume confirmations, "Stop sent. Waiting for the
+  run to confirm.", empty coder and CI panels, the overseer tooltip, seat help lines and caps, the launch toasts,
+  "Select a seat to edit it"); a refused resume ends "Resuming…" on the notice's `refused` mark, not on its words.
+  Types regenerated.

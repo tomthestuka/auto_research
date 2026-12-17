@@ -49,7 +49,7 @@ function readTopologyFile(text: string): { topology: Topology } | { refused: str
   try {
     data = JSON.parse(text)
   } catch (error) {
-    return { refused: `The file is not valid JSON: ${(error as Error).message}` }
+    return { refused: `The file could not be read as JSON: ${(error as Error).message}` }
   }
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return { refused: 'The file holds no topology: a JSON object is expected.' }
   const version = (data as { schema_version?: unknown }).schema_version
@@ -114,7 +114,7 @@ function useCheckAndLaunch() {
       } else if (error instanceof ApiError && error.status === 422 && isProblems(error.body)) {
         setDup(null)
         if (store.getState().revision === revision) store.getState().setCheck({ state: 'done', problems: error.body.problems })
-        toast.error('Launch refused: fix the problems listed.')
+        toast.error('Fix the problems listed, then launch again.')
       } else {
         setDup(null)
         toast.error('The run could not be launched.', { description: errorText(error) })
@@ -136,11 +136,11 @@ function useCheckAndLaunch() {
       const checked = await runCheck()
       if (checked === null) return
       if (!checked.current) {
-        toast.error('The team or request changed while it was checked; press Launch again.')
+        toast.error('The team changed during the check. Select Launch again.')
         return
       }
       if (checked.problems.length > 0) {
-        toast.error('Launch refused: fix the problems the check found.')
+        toast.error('Fix the problems listed, then launch again.')
         return
       }
       // exactly what was checked
@@ -318,7 +318,7 @@ function OverseerNote() {
   return (
     <div className="w-[210px] rounded-xl border bg-card/90 px-3 py-2 text-muted-foreground shadow-xs backdrop-blur">
       <div className="flex items-center gap-1.5 text-[12px] font-medium text-foreground/80"><Eye className="size-3.5" /> overseer</div>
-      <p className="mt-0.5 text-[10.5px] leading-snug">every run · reviews each spawn before it starts</p>
+      <p className="mt-0.5 text-[10.5px] leading-snug">every run · reviews each new agent before it starts</p>
     </div>
   )
 }
@@ -490,7 +490,7 @@ function DesignView() {
                   <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.2" strokeDasharray="4 3" /></svg>
                   may spawn
                 </span>
-                <span>Click a seat to edit it.</span>
+                <span>Select a seat to edit it.</span>
               </div>
               <div className="absolute top-3 right-3"><OverseerNote /></div>
             </div>

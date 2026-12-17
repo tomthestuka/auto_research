@@ -80,7 +80,7 @@ export function RequestPanel() {
             ))}
           </SelectContent>
         </Select>
-        {channels.isError && <p className="text-[11.5px] text-destructive">The channels could not be read; the page channel is used.</p>}
+        {channels.isError && <p className="text-[11.5px] text-destructive">Could not load the channels. Answers go through this page.</p>}
       </Field>
       <div className="space-y-1.5">
         <p className="text-[13px] font-medium">Caps</p>
@@ -104,7 +104,7 @@ export function RequestPanel() {
             </div>
           ))}
         </div>
-        <p className="text-[11.5px] leading-snug text-muted-foreground">Empty: the run's own cap. A topology only lowers a cap.</p>
+        <p className="text-[11.5px] leading-snug text-muted-foreground">Leave empty for the run's limit. A team can only lower it.</p>
       </div>
     </div>
   )

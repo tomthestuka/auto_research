@@ -131,7 +131,7 @@ function Coder({ runId, link }: { runId: string; link: LinkUpdate }) {
       {activity.isPending && <p className="text-[13px] text-muted-foreground">Loading the coder's lines…</p>}
       {activity.isError && <p role="alert" className="text-[13px] text-destructive">{errorText(activity.error)}</p>}
       {activity.isSuccess && entries.length === 0 && (
-        <p className="text-[13px] text-muted-foreground">The coder has written nothing yet. Its lines appear here as it works.</p>
+        <p className="text-[13px] text-muted-foreground">No coder output yet.</p>
       )}
       {entries.map((entry) => entry.kind === 'tool'
         ? <ToolUse key={entry.seq} entry={entry} />
@@ -151,7 +151,7 @@ function Verdict({ value, pending }: { value: 'passed' | 'rejected' | 'approved'
 }
 
 function CI({ link }: { link: LinkUpdate }) {
-  if (link.submissions.length === 0) return <p className={note}>No submission yet: the CI pipeline runs when the coder submits.</p>
+  if (link.submissions.length === 0) return <p className={note}>No submissions yet.</p>
   return (
     <ul className="h-full space-y-2 overflow-y-auto px-4 py-3">
       {link.submissions.map((s) => (
@@ -174,7 +174,7 @@ function Review({ link, onOpenUnit }: { link: LinkUpdate; onOpenUnit(instance: s
           <GitBranch aria-hidden="true" /> Open {link.colead}
         </Button>
       )}
-      {link.submissions.length === 0 && <p className="text-[13px] text-muted-foreground">No submission yet: the co-lead reviews each one the CI passes.</p>}
+      {link.submissions.length === 0 && <p className="text-[13px] text-muted-foreground">No submissions yet.</p>}
       <ul className="space-y-2">
         {link.submissions.map((s) => (
           <li key={s.n} className="rounded-lg border bg-card px-3 py-2 text-[12.5px]">

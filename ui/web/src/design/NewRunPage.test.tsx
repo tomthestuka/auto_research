@@ -191,7 +191,7 @@ describe('row D — new run', () => {
     await seatNode('analyst_lead')
     const input = () => screen.getByLabelText('Topology file')
     await user.upload(input(), new File(['{not json'], 't.json', { type: 'application/json' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/not valid JSON/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not be read as JSON/i)
     await user.upload(input(), new File([JSON.stringify({ ...f.pastTopology, schema_version: 2 })], 't.json', { type: 'application/json' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/schema_version 2/)
     await user.upload(input(), new File([JSON.stringify(f.pastTopology)], 't.json', { type: 'application/json' }))
