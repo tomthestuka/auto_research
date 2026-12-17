@@ -11,9 +11,6 @@ import pytest
 
 from tests.test_ui_server_launch_nav import _fold, _ledger, _write
 
-H2 = pytest.mark.xfail(strict=True, reason="row H2 of ui_harness: the fold reads the harness from unit.spawn and "
-                                           "coder.session_start")
-
 
 def _units(rows) -> dict:
     view, _ = _fold(rows)
@@ -24,14 +21,12 @@ def _spawn(name: str, **extra) -> tuple[str, str, dict]:
     return ("unit.spawn", name, {"instance": name, "definition": "analyst", "parent": None, "call": None, **extra})
 
 
-@H2
 def test_h2_an_agents_harness_reads_from_its_spawn_line_before_any_turn(tmp_path, monkeypatch):
     """An agent opened and not yet started (no turn start, no session) reads the harness its spawn line names."""
     rows = _write(_ledger(tmp_path, monkeypatch), [_spawn("a", runtime="claude-agent-sdk")])
     assert _units(rows)["a"].runtime == "claude-agent-sdk"
 
 
-@H2
 def test_h2_a_resumed_agent_whose_old_turn_start_named_none_reads_the_harness_of_its_reopen(tmp_path, monkeypatch):
     """The step-7 case: a turn start that names no runtime (written before row R1 of ui_launch_nav), the run
     stopped, and the resume's reopen naming the harness; the turn goes on with no new turn start."""
@@ -58,7 +53,6 @@ def test_h2_guard_a_run_that_named_no_harness_reads_none_and_a_session_refines_t
     assert (units["old"].runtime, units["b"].runtime) == (None, "openai-codex")
 
 
-@H2
 def test_h2_a_links_harness_reads_from_its_coders_session_start_and_is_none_when_unnamed(tmp_path, monkeypatch):
     from tests.test_ui_server_links import TAGS, _links, _open_lines
     from tests.test_ui_server_links import _fold as _fold_links
