@@ -24,15 +24,13 @@ to the stored files behind it.
 
 ## A real run
 
-The question, as typed into the browser (a colleague's name replaced):
+The run was asked to measure how the X-ray polarization angle of the black-hole X-ray binaries changes with energy,
+to turn the largest rotation the data allow (Faraday rotation) into a limit on the magnetic field along the line of
+sight, using the known optical depth of the scattering plasma, and to treat the hard and soft states separately,
+starting from a recent paper on the idea.
 
-> hey, look at this idea from [a colleague]: measure PA vs energy for the BH X-ray binaries, and use how much the PA
-> is allowed to rotate across energy (Faraday rotation) to get a limit on the line-of-sight integral of n B_parallel.
-> we know tau, so turn that into a limit on B. probably do soft-state and hard-state observations separately.
-> related paper: https://iopscience.iop.org/article/10.3847/2041-8213/ae3d37
-
-PA is the X-ray polarization angle, measured by NASA's Imaging X-ray Polarimetry Explorer (IXPE); Faraday rotation in a magnetized
-plasma turns it by RM·λ², where λ is the photon wavelength and RM, the rotation measure, is proportional to the
+The polarization angle (PA) is measured by NASA's Imaging X-ray Polarimetry Explorer (IXPE); Faraday rotation in a
+magnetized plasma turns it by RM·λ², where λ is the photon wavelength and RM, the rotation measure, is proportional to the
 integral of electron density times the field along the line of sight; τ is the plasma's Thomson optical depth.
 
 <p align="center">
@@ -142,7 +140,8 @@ which agents start, who reports to whom, which model each one uses, what each ma
 shows its state, how long it has been in it, and its spend; a tool being written shows as one node, its reviewer
 under it. Click an agent to open a panel with what it is doing, its brief, its model and a box to steer it; click a
 coding link to see its brief, the coder's work, each test run, each review and the commit. When the team needs you,
-its question is marked in the conversation, and you answer there. Press ⌘K (Ctrl+K) for every command: status, stop
+its question is marked in the conversation with a Reply button that opens the asking agent's box; the box under
+the conversation tells the whole team. Press ⌘K (Ctrl+K) for every command: status, stop
 or resume, a report, any agent, the theme. Closing the browser leaves the run running.
 
 ## How it works
