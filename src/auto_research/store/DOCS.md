@@ -302,7 +302,7 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
   | `claimed` with an expired lease | the same owner claims again | `claimed` (restart; generation + 1) |
   | `claimed` with an expired lease | another agent claims | `claimed` (takeover; generation + 1) |
   | `claimed` | its owner commits | `committed` |
-  | `claimed` | its owner fails it (the helper on an exception; the runtime, as the unit's own login, at the close of the call that claimed it, `records.RELEASE_REASON`) | `failed` or `nondeterministic` |
+  | `claimed` | its owner fails it (the helper on an exception; the runtime, as the unit's own login, at the close of the call that claimed it or the open of the unit's next call, `records.RELEASE_REASON`) | `failed` or `nondeterministic` |
   | `failed` with no objects | claim | `claimed` (retry; generation + 1) |
   | `committed` or `verified` | the reconciler's verify | `verified`, `failed` or `nondeterministic` |
   | `claimed` with an expired lease | adopt_orphan | `committed` |
@@ -509,13 +509,14 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]), reconciler, 
                                                        one per unit (units.wiring, S4)
   bracket(declared, given):  [unit lock: one call of a unit at a time]
     before  ListObjectVersions under each writable Area (admin client) · access-log size per store
+            release (producer only): every product still `claimed` by the unit's login → catalog.fail
     ...the call runs...
     after   ListObjectVersions again → new versions / delete markers / removed versions
             access log since the offset → lines by the unit's keys (catalog.credential: agent, run)
               GetObject ?versionId=…  → a pinned read          PutObject/Copy/CompleteMPU/Delete(s) →
                                                                 which listed changes are this call's
             every new version and every read hashed by the runtime (GET by version id, SHA-256)
-            release (producer only): every product still `claimed` by the unit's login → catalog.fail
+            release again (producer only)
   → CallIO(reads: [InputFile basis object], writes: [StoreObject], flags, notes)
 ```
 - **Attribution.** With an access log, a new version is the call's only when a successful
@@ -533,19 +534,28 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]), reconciler, 
   helper claims, stores and commits within one tool call and gives its claim up on any exception, but a
   call the sandbox kills (a timeout's SIGKILL) never runs that `fail`: its claim would stay live for its
   lease (an hour) with the call's `failed` stamped on its generation, and a retry by the same unit within
-  the lease would renew that generation, so its clean commit would read `failed`. At each call's close,
-  after the window is read and the call's records are taken, `_release` gives up, through the unit's own
-  catalog login (`producer=`, the unit's `store.keys.Credentials`, passed by `units.wiring.store_records`
-  for a producer), every product of its store still `claimed` by that login (`catalog.fail`, reason
-  `RELEASE_REASON`, "the call that claimed it ended without a commit"). The unit runs one call at a time
-  (the bracket's lock), so every claim its login holds at a call's close belongs to an ended call. A fail
-  refused because the product is no longer claimed or no longer this login's (a commit that landed first,
-  a takeover) is skipped. A catalog that does not answer, or refuses otherwise, leaves a note on the call's
-  text ("… could not be given up yet …"; the call is not marked `unverified` for it), and the next call's
-  close gives the claim up. The fail event lies after the call's window closed, so no call's stamps read
-  it. No producer login (a reader, a test, the CLI, the CI recorder): no release. Cost: a killed call's
-  uploaded but uncommitted bytes are never adopted (the product is `failed`, its folder flagged by the
-  reconciler as an orphan); adoption remains for a runtime that died before the close.
+  the lease would renew that generation, so its clean commit would read `failed`. At each call's open
+  (after its listing, before the window opens and the call runs) and again at its close (after the window is read and the
+  call's records are taken), `_release` gives up, through the unit's own catalog login (`producer=`, the
+  unit's `store.keys.Credentials`, passed by `units.wiring.store_records` for a producer), every product
+  of its store still `claimed` by that login's principal (`catalog.fail`, reason `RELEASE_REASON`, "the
+  call that claimed it ended without a commit"; the connection bounded as the window's read is,
+  `statement_timeout` 10 s, `lock_timeout` 5 s). The unit runs one call at a time (the bracket's lock), so
+  every claim its login holds at a call's open or close belongs to an ended call. A fail refused because
+  the product is no longer claimed or no longer this login's (a commit that landed first, a takeover) is
+  skipped. At the close, a catalog that does not answer, or refuses otherwise, leaves a note on the call's
+  text ("… could not be given up yet …"; the call is not marked `unverified` for it); the next call's open
+  gives the claim up before that call can renew it (review F1: a retry as the next call would otherwise
+  renew the failed generation). At the open the call does not run: `StoreUnreachable` when the catalog
+  did not answer, `StoreRecordError` for a refusal it answered. The fail events lie outside every call's
+  window, so no call's stamps read them. A view built without a producer login (a reader, the CLI, the CI
+  recorder, a test that builds the view by hand) releases nothing. Cost: a killed call's uploaded but
+  uncommitted bytes are never adopted (the product is `failed`, its folder flagged by the reconciler as an
+  orphan). A complete production a runtime left claimed when it died is adopted only when the run is not
+  resumed within the claim's lease: a resumed run's first call of that unit gives the claim up. Residuals:
+  the refused-fail skip is untested (it needs a race); a unit that ends with a release still pending
+  leaves the claim live until its lease ends, blocking other units' claims of that recipe, unless a
+  resume's first call covers it.
 - **Flags.** A write in a store the tool's manifest does not name in `writes` (`declared` False), a
   removed version, or a mutating log line the listing does not show → `undeclared_write`. A listing,
   log, catalog or hash that fails, a read naming no version, or bytes whose store SHA-256 disagrees →
@@ -569,8 +579,8 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]), reconciler, 
   its claim named at that event (`catalog.generation_at`), so a
   product stored but never committed (adopted later, at that generation), a production given up and
   writes the bracket could not attribute are stamped too (the call's close then gives a claim it left
-  held up, at the same generation, its stamp unchanged; a runtime that died first leaves it to adoption,
-  which inherits the stamp). A stamp that fails is retried with the next
+  held up, at the same generation, its stamp unchanged; a runtime that died first and was not resumed
+  within the lease leaves it to adoption, which inherits the stamp). A stamp that fails is retried with the next
   call's, still naming the generation the failed call made: a give-up's `failed` stays on its own
   production and the retry that commits reads clean (step 7, module flag_generation). Stamped through the
   runtime's reconciler login (`reconciler=`, `units.wiring.run_reconciler`; the admin role when none,
@@ -1158,9 +1168,10 @@ a unit's retire (agents.retire_tools, row RT3)                                (t
 - `records.StoreRecords(*, agent, run, writable=(), stores=None, reconciler=None, producer=None)` — `.current_version(store, bucket, key)`,
   `.version_problem(argument, record) -> str | None`, `async with .bracket(declared=(), given=()) as io`;
   `.client(store)` (the admin S3 client), `.stores`, `.writable`.
-- `records.StoreRecords._release()` — at each call's close, every product still `claimed` by the unit's login
-  given up as that login (`catalog.fail`, `records.RELEASE_REASON`); raises when the catalog does not answer or
-  refuses other than "no longer claimed or this login's"; the close notes it and the next close retries.
+- `records.StoreRecords._release()` — at each call's open and close, every product still `claimed` by the
+  producer login's principal given up as that login (`catalog.fail`, `records.RELEASE_REASON`); raises
+  `StoreUnreachable` when the catalog does not answer, else the refusal, unless the product is no longer claimed
+  or this login's; the open refuses the call (`StoreRecordError`) or raises the outage, the close notes it.
 - `records.Area(store, bucket, prefix="")`; `records.writable_area(store_names, stores=None) -> [Area]`
   (every bucket of each store, whole).
 - `records.CallIO(reads, writes, flags, notes)`, `.summary()` (the `[store] wrote … · read …` line).
@@ -1402,3 +1413,4 @@ current behaviour; this list keeps each one-line.
   `_lineage_flags` walks (product, generation); the qualifier reads the candidate's and each input version's
   generation; the CI seed stamps its claim's generation.
 - 2026-12-17 — Module flag_generation G3 (main's ruling: a claim does not outlive the call that opened it): `StoreRecords(producer=)` (the unit's own catalog login, passed by `units.wiring.store_records` for a producer) and `_release`: each call's close gives up every claim the unit's login still holds (`catalog.fail`, `RELEASE_REASON`), so a call the sandbox killed leaves no live claim a retry would renew; a release the catalog could not record is noted on the call's text and retried at the next close. Cost: a killed call's uncommitted bytes are never adopted.
+- 2026-12-17 — Module flag_generation G3 review fixes: the release runs at each call's open too (F1: a retry as the next call after a release the catalog could not record no longer renews the failed generation; a failed release at the open refuses the call, `StoreUnreachable` or `StoreRecordError`); held claims filtered on the producer login's principal (F7); its connection bounded by `statement_timeout` and `lock_timeout` (F6); docs say adoption of a killed call's production survives only a runtime not resumed within the lease, and a view without a producer login releases nothing (F2, F8).

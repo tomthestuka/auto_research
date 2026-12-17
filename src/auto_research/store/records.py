@@ -23,9 +23,9 @@ change to the call, and its reads are the call's pinned ``record`` arguments. Th
 assumption is the runtime's today (a unit's loop runs its calls in turn); the bracket's lock makes it
 explicit, so two overlapping calls of one unit queue instead of sharing a window. A process that
 outlives its call (a killed tool's child) writes into the next call's window: the reconciler's sweep
-(item S6) is the check for that. A claim does not outlive the call that opened it: at each call's close
-the unit's catalog login gives up every claim it still holds (``StoreRecords._release``), so a call
-the sandbox killed before its helper's own ``fail`` ran leaves no live claim a retry would renew.
+(item S6) is the check for that. A claim does not outlive the call that opened it: at each call's open
+and close the unit's catalog login gives up every claim it still holds (``StoreRecords._release``), so
+a call the sandbox killed before its helper's own ``fail`` ran leaves no live claim a retry would renew.
 
 Server-specific code is the access-log reader (``versitygw`` writes AWS's server-access-log format);
 everything else uses the S3 contract only.
@@ -289,8 +289,9 @@ class StoreRecords:
     ``reconciler``: the runtime's own reconciler login (``store.keys.Credentials``, its ``store`` and
     ``dsn()``), through which this view reads that store's catalog and stamps flags; a store without
     one is read with the admin role (a test, the CLI); ``producer``: the unit's own catalog login
-    (``store.keys.Credentials``) when it is a producer, through which each call's close gives up the
-    claims the call left held (:meth:`_release`); none, no release (a reader, a test, the CLI)."""
+    (``store.keys.Credentials``) when it is a producer, through which each call's open and close give
+    up the claims an ended call left held (:meth:`_release`); a view built without one (a reader, the
+    CLI, a test that builds the view by hand) releases nothing."""
 
     def __init__(self, *, agent: str, run: str, writable: Iterable[Area] = (),
                  stores: Sequence[Any] | None = None, reconciler: Any | None = None,
@@ -489,6 +490,18 @@ class StoreRecords:
             except OSError as exc:
                 raise StoreRecordError(f"the store {s.name}'s access log could not be read before the call "
                                        f"({exc.strerror or exc}); state the store fault in your report") from exc
+        if self.producer is not None:
+            # a claim the login holds now is an ended call's (one call at a time): given up before this
+            # call can renew it, and before the window opens, so no call's window holds the fail
+            name = self.producer.store
+            try:
+                self._release()
+            except StoreUnreachable as exc:
+                raise StoreUnreachable(f"the catalog of store {name} did not answer before a call ({exc})") from exc
+            except Exception as exc:  # noqa: BLE001 — a refusal it answered: the call does not run
+                raise StoreRecordError(f"the catalog of store {name} refused to give up the claims an earlier "
+                                       f"call left held ({type(exc).__name__}); state the store fault in your "
+                                       "report") from exc
         return _Ticket(listings, offsets, self._last_events())
 
     def _end(self, ticket: _Ticket, io: CallIO, declared: frozenset[str], given: list[Mapping[str, str]]) -> None:
@@ -509,26 +522,34 @@ class StoreRecords:
     def _release(self) -> None:
         """Give up, as the unit's own login, every product of its store still ``claimed`` by it
         (``catalog.fail``, :data:`RELEASE_REASON`). The unit runs one call at a time (the bracket's lock),
-        so every claim its login holds at a call's close belongs to an ended call: one the sandbox killed
-        before its helper's own ``fail`` ran, or one an earlier close could not give up. A fail refused
-        because the product is no longer claimed or no longer this login's (a commit that landed first,
-        a takeover) is skipped; any other refusal, and a catalog that does not answer, raises."""
+        so every claim its login holds at a call's open or close belongs to an ended call: one the sandbox
+        killed before its helper's own ``fail`` ran, one an earlier close could not give up, or one a run
+        that died left (the first call after its resume). A fail refused because the product is no longer
+        claimed or no longer this login's (a commit that landed first, a takeover) is skipped; any other
+        refusal raises, and a catalog that does not answer raises :class:`StoreUnreachable`."""
         import psycopg
 
         from auto_research.store import catalog
 
-        with catalog.connect(self.producer.dsn(), autocommit=True) as conn:
-            held = [row[0] for row in conn.execute(
-                "SELECT recipe_hash FROM catalog.product WHERE state = 'claimed' AND owner = %s ORDER BY recipe_hash",
-                (self.agent,)).fetchall()]
-            for recipe_hash in held:
-                try:
-                    conn.execute("SELECT catalog.fail(%s, %s)", (recipe_hash, RELEASE_REASON))
-                except (psycopg.errors.InvalidParameterValue, psycopg.errors.InsufficientPrivilege):
-                    still = conn.execute("SELECT state, owner FROM catalog.product WHERE recipe_hash = %s",
-                                         (recipe_hash,)).fetchone()
-                    if still is not None and tuple(still) == ("claimed", self.agent):
-                        raise
+        login = self.producer.principal  # the login that runs the fail: its claims only
+        with catalog.connect(self.producer.dsn(), autocommit=True,
+                             options="-c statement_timeout=10000 -c lock_timeout=5000") as conn:
+            try:
+                held = [row[0] for row in conn.execute(
+                    "SELECT recipe_hash FROM catalog.product WHERE state = 'claimed' AND owner = %s "
+                    "ORDER BY recipe_hash", (login,)).fetchall()]
+                for recipe_hash in held:
+                    try:
+                        conn.execute("SELECT catalog.fail(%s, %s)", (recipe_hash, RELEASE_REASON))
+                    except (psycopg.errors.InvalidParameterValue, psycopg.errors.InsufficientPrivilege):
+                        still = conn.execute("SELECT state, owner FROM catalog.product WHERE recipe_hash = %s",
+                                             (recipe_hash,)).fetchone()
+                        if still is not None and tuple(still) == ("claimed", login):
+                            raise
+            except psycopg.OperationalError as exc:
+                if conn.broken:  # psycopg's own signal: the server stopped answering
+                    raise StoreUnreachable(f"the catalog of store {self.producer.store} stopped answering") from exc
+                raise
 
     def _catalog(self, store: str) -> Any:
         """An autocommit connection to ``store``'s catalog through :meth:`_dsn` (``catalog.connect``)."""
