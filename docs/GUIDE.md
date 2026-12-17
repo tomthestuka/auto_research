@@ -294,17 +294,20 @@ UI listens on 127.0.0.1 only and needs no Node to run (its built files are commi
   shows why). Launching a run that already exists offers to open it (or resume it).
 - **A run:** the sidebar lists runs by day with their state and spend, and marks a run waiting on you; it folds to a
   rail (below 1280 px by default, and while an agent's panel is open). The map shows every agent, helper agents
-  under the agent that started them, coloured by status, with how long it has been in that state and its spend (its
+  below the agent that started them, coloured by status, with how long it has been in that state and its spend (its
   definition and model on hover); the overseer is a chip at the top left. A tool being written (a coding link) is
   one node under the agent that asked for it, with its co-lead under the node; its panel has the link's Brief, the
   coder's activity, each CI run, each review, the commit and the link's spend. Click an agent to open its panel
   beside the map (in the conversation's place below 1280 px, where "← Conversation" returns to it and counts what
   waits there): Activity (its messages and tool calls), Brief (what it was asked; the text as sent behind "Show
-  raw"), Details (its model as the run recorded it: provider, model id, member, agent runtime), and "Steer <agent>",
-  whose reply shows under the box. Drag the panel's edge to resize it (the width is kept in this browser). Esc,
+  raw"), Details (its model as the run recorded it: provider, model id and agent harness on one line, and its member;
+  a link names its coder's harness), and "Steer <agent>", whose reply shows under the box. Activity also lists the
+  steers you sent the agent, each queued, delivered in a turn, or not delivered and why, kept across switching
+  panels and reloading. Drag the panel's edge to resize it (the width is kept in this browser). Esc,
   clicking the agent again or the empty map, and the browser's Back close the panel. The conversation on the right is the run's thread with you: questions, reports, your answers, and
-  lines where the run started, stopped or resumed. A question or a report waiting for you is pinned at its top
-  with the answer box. Type `/` in the empty box (or press ⌘K / Ctrl+K) for the command palette: status, stop or
+  lines where the run started, stopped or resumed. A question or a report waiting for you stays
+  where it was asked, marked "waiting for you"; the box at the foot answers it, and once it has scrolled out of view
+  a line above the box ("<agent> asks · jump") brings it back. Type `/` in the empty box (or press ⌘K / Ctrl+K) for the command palette: status, stop or
   resume, a report version, any agent, steer an agent, the theme, the sidebar. Typed `/status` and `/stop` still
   work; `/steer <agent> <text>` opens that agent's panel with your words in its steer box, for you to send; any
   other text starting with `/` is sent as your answer. Report (top bar) opens a version in a new tab; Stop and

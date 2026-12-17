@@ -384,3 +384,12 @@ periods, one clause per ruling; detail in git history.
   `group` and `link`, `coder.tool_use` its call id); Stop and Resume show their progress; the UI text rewritten
   plainly. Rulings (main): the runtime shown only when recorded; a holder's spend includes its coders (review F8
   rejected).
+- 2026-12-17 — Modules ui_harness, dev_small, ui_dock merged after step 7. ui_harness: `unit.spawn` records `model`
+  and `runtime`, `coder.session_start` its `runtime`; Details shows provider, model id and harness on one line; the run
+  map is top-down like the new-run map (one layout); Activity lists steers from the ledger with their states; a
+  finished run clears pending inboxes ("the run ended"), a stopped or failed one keeps them. dev_small: the trial
+  heartbeat reads the run lock (`run_lock.held_at`) as the backend's liveness, not ledger activity (user ruling);
+  the flaky cancelled-teardown test raced an exiting inner jail (no leak), fixed in the test. ui_dock: the dock's
+  "Needs you" card removed (user ruling): the open entry stays in the thread marked waiting, one box at the foot, a
+  jump line when it is out of view. Step 7 found a failed attempt's `failed` flag outliving its successful retry
+  (loose ends).

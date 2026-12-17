@@ -278,7 +278,8 @@ state under the data dir).
   instance and the call that spawned it; a spawned instance is the name its parent gave it (6a row N), recorded with the spawning call, so it is the same
   on resume; `unit.spawn`/`unit.end` open and close an instance; step 6b's run view is built from these events alone.
   As built (step 1, C3): `unit.spawn` (team `run`, level 3, actor = instance name, data `{instance, definition, parent,
-  call}`) and `unit.end` (`{instance, reason}`: "the run ended", "the run's setup failed", "the run failed", "the run
+  call}`, plus `model` and `runtime` when known; a coding link's `coder.session_start` names its pipeline's `runtime`;
+  additive, no LEDGER_FORMAT bump) and `unit.end` (`{instance, reason}`: "the run ended", "the run's setup failed", "the run failed", "the run
   was stopped", "stopped by <parent>"); every event whose actor is that name carries `MonitorEvent.unit`; a starting unit's instance is its
   name (depth 0), a spawned one the name its parent gave it at spawn (an identifier unique in the run, 6a row N); a monitor over an existing ledger rebuilds its instances. The event
   classes not yet stamped are tracked in §13.
@@ -349,7 +350,7 @@ state under the data dir).
   recorded failure, never salvaged; its parent is told and re-spawns if it wants (a re-login). A **run incident**
   (anything that hits every agent: the runtime itself, the host, a shared account's key or credit, a store that does
   not answer a check once its client's retries are spent: transport failure, timeout or 5xx, `StoreUnreachable`, RC0;
-  a refusal it answered is not one) stops the run; a shell resume restarts it from the ledger (§above). A `/stop`ped run is resumable, a finished one is not; a coding
+  a refusal it answered is not one) stops the run; a shell resume restarts it from the ledger (§above). A `/stop`ped run is resumable, a finished one is not; a finished run clears every inbox still pending before its units end (`inbox.cleared` "the run ended"); a stopped or failed run keeps them for its resume; a coding
   link open at an incident or a stop is restored at the resume (step 6 row K8): reopened from its last submission at
   that submission's base, with its recorded coder and co-lead, at no credit (a submission in flight is not charged),
   the newest patch of later work named to coder and holder; a link in the queue lands again on the recorded verdict

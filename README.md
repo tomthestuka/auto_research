@@ -86,7 +86,7 @@ who reports to whom, which model each one uses, what each may start. During a ru
 long it has been in it, and its spend; a tool being written shows as one node, its reviewer under it. Click an agent
 to open a panel beside the map with what it is doing, its brief, its model and a box to steer it; drag the panel's
 edge to widen it, and click the map, press Esc or go Back to close it. While a run launches, its launch checks appear
-as they pass; after Stop, the steps of the stop appear until the run has ended. When the team needs you, its question is pinned at the top of the conversation with the answer box,
+as they pass; after Stop, the steps of the stop appear until the run has ended. When the team needs you, its question is marked in the conversation and the box below it answers,
 and the run's entry and the tab's title say so. Press ⌘K (Ctrl+K) for every command: status, stop or resume, a
 report, any agent, the theme. Closing the browser leaves the run running.
 

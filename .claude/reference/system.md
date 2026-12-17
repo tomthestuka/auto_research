@@ -162,6 +162,6 @@ as SSE by sequence; talks through the run's UI socket; checks a topology with `p
 channel is named; a duplicate refused naming the run; one typed launch failure, `run_access.LaunchFailed`). Its
 browser tests (`tests/test_ui_e2e.py`, slow) drive Playwright's Chromium against production's detached backend on
 scripted models. The run view has two levels in two places (module ui_attention, 2026-12-08): the run level in
-fixed chrome (top bar, the dock holding the thread with the human, a pinned "Needs you" card holding the one answer
-box, a ⌘K palette; only `/status`, `/stop`, `/steer` typed there are commands), a unit in a panel floating over the
+fixed chrome (top bar, the dock holding the thread with the human, the open question or report marked in the thread, the one
+answer box at its foot, a ⌘K palette; only `/status`, `/stop`, `/steer` typed there are commands), a unit in a panel floating over the
 map (Activity, Brief, Details, its own steer box), the map fitted beside it.
