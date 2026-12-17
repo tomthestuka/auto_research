@@ -992,3 +992,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-17 — Module announce review F3: the panel's box answers only with words begun for that question; words
   begun with no question open, or placed by a `/steer`, are kept with "<instance> asked a question while you typed"
   and answer on the next Enter. Tests: steer words then a question; a `/steer` into an agent with a question open.
+- 2026-12-17 — Module test_health row U1: the web suite owns its per-test limit, `testTimeout: 15000` in
+  `vitest.config.ts` (Vitest's default was 5 s). Measured: slowest test 2.6 s on an idle machine, 4.3 s with 6 cores
+  busy, 5.05 s (timed out) beside the full Python suite at `-n 4`; the time is CPU share (each test renders the whole
+  app in jsdom), not a defect.
