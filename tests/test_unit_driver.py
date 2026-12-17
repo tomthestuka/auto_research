@@ -213,14 +213,11 @@ _SPENT = {"react_loop_cap": 2, "react_loop_absolute_cap": 20, "react_grace_round
 
 
 class _Prompt(ScriptedRuntime):
-    """A runtime that asks for its next request the moment a door result is back (it yields to the
-    driver only while an event of its own is unread), counting each request as it starts it."""
+    """A runtime that asks for its next request the moment a door result is back (it waits for the
+    driver only until the driver has read its events and waits for the next, as an SDK's pre-tool
+    hook does), counting each request as it starts it."""
 
     asked = 0
-
-    async def _settled(self) -> None:
-        while not self._events.empty():
-            await asyncio.sleep(0)
 
     async def _model(self, conversation, definitions):
         self.asked += 1
@@ -307,6 +304,50 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     assert getattr(session, "waited", 0.0) < waits.interrupt_s / 2
     assert "grace_exhausted" in _kinds(turn) and "after_accept" not in _kinds(turn)
     assert not turn.filed
+
+
+@pytest.mark.parametrize("batch", [
+    pytest.param("door+native", marks=pytest.mark.xfail(
+        strict=True, reason="row D1: the scripted runtime settles by a count of yields")),
+    "native+door",
+], ids=["door-then-native", "native-then-door"])
+def test_no_request_after_a_spent_window_with_a_slow_driver(batch, tmp_path, monkeypatch):
+    """As :func:`test_no_request_after_a_spent_window` with the driver slow over the window's last
+    request (its first ledger line taking many loop passes, as on a loaded machine): the runtime
+    calls its tools only once the driver has read the request and waits for its next event, as
+    an SDK's pre-tool hook holds them, so the request's last result is still held until the caps
+    check ran and the turn ends before the runtime samples again."""
+    from auto_research.agents.loop_hooks import RoleHost
+    from auto_research.harness.loop import ReactBudgetExhausted
+    from auto_research.harness.runtime import RUNTIME_TOOL_CALL_EVENT
+
+    allowed = _SPENT["react_loop_cap"] + _SPENT["react_grace_rounds"]
+    record, lines = RoleHost.record, []
+
+    async def slow(self, kind, **kwargs):  # the ledger's write, slowed (load lies outside the code)
+        if kind == RUNTIME_TOOL_CALL_EVENT:
+            lines.append(kind)
+            if len(lines) == allowed:  # the window's last request: its runtime tool's line
+                for _ in range(500):
+                    await asyncio.sleep(0)
+        return await record(self, kind, **kwargs)
+
+    monkeypatch.setattr(RoleHost, "record", slow)
+
+    async def go():
+        async with open_run(tmp_path, config=_SPENT) as run:
+            factory = _on_session(run, "worker", runtime=_Prompt)
+            step = run.harness_call("worker", "list_env").step()
+            item = {"door+native": [step, ("Read", {})], "native+door": [("Read", {}), step]}[batch]
+            turn = await run.turn("worker", [item] * allowed)
+            return turn, factory.sessions
+
+    turn, (session,) = asyncio.run(go())
+    assert len(lines) == allowed  # every request of the window was read, the last one slowly
+    assert isinstance(turn.error, ReactBudgetExhausted), turn.error
+    assert session.requests == len(turn.sent) == allowed and session.interrupts == 1
+    assert session.asked == allowed
+    assert "grace_exhausted" in _kinds(turn) and "after_accept" not in _kinds(turn)
 
 
 def test_a_provider_error_on_a_session_is_the_units_model_call_failed(tmp_path):

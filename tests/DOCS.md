@@ -232,3 +232,9 @@ lock another session holds; its backend terminated while it waits). `test_store_
 - 2026-12-17 — Module dev_small row D2 review fix: the cancelled-teardown test reads the processes inside the loop,
   once the run's own tasks have finished uncancelled (bounded by `_CLOSE_BOUND_S`), so a shell the teardown never
   stopped fails it rather than being ended by `asyncio.run`'s cancel of the tasks it left.
+- 2026-12-17 — Module test_health row D1: the scripted agent runtime (`doubles.ScriptedRuntime`, the oracle's door
+  leg) waits, before each step, until the driver has read its events and is back waiting for the next (it counts the
+  driver's reads in `next_event`), as `claude_agent_sdk`'s pre-tool hook does, instead of a fixed count of loop
+  passes; `test_unit_driver`'s `_Prompt` takes that wait. A driver slow over a request had let a door result arrive
+  before the driver knew the request's calls (`test_no_request_after_a_spent_window[door-then-native]`, 1 in 48);
+  `test_no_request_after_a_spent_window_with_a_slow_driver` reproduces it.
