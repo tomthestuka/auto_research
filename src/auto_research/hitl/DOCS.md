@@ -228,7 +228,11 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   still running and the server (uvicorn cuts them only on its own graceful timeout), and removes the file only
   if it is the one this object bound (device and inode), so a refused second launch's close leaves a live
   run's socket; idempotent, and it removes the file even when cancelled.
-  Endpoints, each `POST`, each reply `{ok, text}`: `/steer {to, text}` → `steer_command`; `/status
+  Endpoints, each `POST`, each reply `{ok, text}`: `/steer {to, text}` → `steer_command`; `/announce {text}` →
+  `announce_command(ctx, text, source="ui")` (the dock box: the human's word to the whole team), an accepted one
+  echoed "Announced to the team from the UI: <text>" to the run's channel where it posts (`edge.channel_notify`),
+  in a task the run control holds (`register_background`, so a stop cancels it), a failed echo recorded
+  `hitl.echo_error` with the announcement standing; `/status
   {question}` and `/stop {}` → `dispatch_command` without an ack (the reply is the monitor's answer, the
   stop's acknowledgement); `/answer {query_id, text}` → `edge.answer(query_id, text, source="ui") ->
   (accepted, reason)` (row H's human edge), one `hitl.answer {query_id, accepted, source: "ui", reason?}`
@@ -543,3 +547,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-08 — Module ui_e2e row LV6b (the live cell): the stale line "a UI-only edge is pinged, the UI answering" corrected to the ruled rule (no ping on `ui` alone); the live cell `tests/test_live_blue_ui.py` drives the launch-ping rules end to end on real models.
 - 2026-12-17 — Module announce (user ruling 2026-12-17): `announce_command`, one announcement to every live team unit and the overseer (kind `announcement`, one put each under one id, `hitl.command` `announce`); `/steer all` delegates to it; `CommandContext.overseer`.
 - 2026-12-17 — Module announce, Telegram (user ruling 2026-12-17): only a reply-to answers a question (no single-open fallback; `_ambiguous_notice` and `_open_count` retired); any other text is announced to the team, a caption sent without a reply too, with a notice that files go only with a reply; before the run takes messages the human is told the words reached nobody. Slack and WhatsApp keep the plain reply to a single open question.
+- 2026-12-17 — Module announce, UI socket: `POST /announce {text}` → `announce_command` (source `ui`), echoed to the run's channel in the background (`hitl.echo_error` when the echo fails).
