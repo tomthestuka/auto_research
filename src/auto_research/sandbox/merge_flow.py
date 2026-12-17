@@ -1745,6 +1745,7 @@ class AuthoringSession:
         debate_cap: int = 3,
         monitor: Any | None = None,
         coder_model: str = "",
+        coder_runtime: str | None = None,
         restored_submission: dict | None = None,
         env_tools: Any | None = None,
         target: ToolkitContract,
@@ -1830,6 +1831,9 @@ class AuthoringSession:
         self._toolkit_root = toolkit_root
         self._worktree_base = worktree_base
         self._monitor = monitor
+        #: The coding pipeline the coder's member selected (its ``runtime``), recorded at ``connect``
+        #: (row H1); ``None`` for a session with no member (an injected backend).
+        self._coder_runtime = coder_runtime
         self._coder_model = coder_model  # attributes the SDK session's own spend on the cost meter
         # A prior interrupted attempt's latest submission, already applied to the working tree
         # by build_authoring_session; carried so the seed message and the ledger say so.
@@ -1873,6 +1877,8 @@ class AuthoringSession:
                   # The base the session's tree opened on (row K8): a resume searches the authoring
                   # branch past it for this link's landing when its landing's lines were lost.
                   "base": self._base_ref,
+                  # The pipeline the coder's member selected (row H1); absent with no member.
+                  **({"runtime": self._coder_runtime} if self._coder_runtime is not None else {}),
                   # What the coder signs in with, by name only (row AUTH): ``login|primary|fallback1``,
                   # ``subscription|api``; absent for a backend that names none.
                   **({"credential": credential.label, "billed": credential.billed}
@@ -3206,8 +3212,8 @@ def build_authoring_session(
         structure_context=structure_context, run_gate=run_gate, run_review=run_review,
         approve_edit=approve_edit, direct_branch=direct_branch, toolkit_root=toolkit_root,
         worktree_base=worktree_base, submit_cap=submit_cap, debate_cap=debate_cap, monitor=monitor,
-        coder_model=coder_model, restored_submission=restored_submission, env_tools=env_tools,
-        target=target, link=link, link_dir=link_dir, link_branch=link_branch,
+        coder_model=coder_model, coder_runtime=coder.runtime, restored_submission=restored_submission,
+        env_tools=env_tools, target=target, link=link, link_dir=link_dir, link_branch=link_branch,
     )
     session_slot[0] = session
     session.link_tags = link_tags

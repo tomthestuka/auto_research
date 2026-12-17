@@ -42,6 +42,7 @@ from auto_research.agents.roles import VerdictDraft, VerdictUnfiled, _one_turn_a
 from auto_research.harness.loop import ReactBudgetExhausted
 from auto_research.sandbox.registry import ToolkitRegistry
 from auto_research.schemas import ToolReviewVerdict
+from auto_research.units.runtime import runtime_name
 from auto_research.units.unit import TURN_END, TurnTask, Unit, keyed_turn
 
 #: The definition every co-lead runs.
@@ -541,7 +542,7 @@ async def open_link_colead(*, holder: Any, number: int, member: str, target: Any
         table.open_member(holder_name, instance, seat.definition, call=call)
     if monitor is not None:
         await monitor.open_instance(instance, definition=COLEAD, parent=holder_name, call=call,
-                                    model=seat.definition.model)
+                                    model=seat.definition.model, runtime=runtime_name(unit))
     if reopen:
         await close_interrupted(unit)
     return LinkReviews(unit, run_id=run_id, target=target, monitor=monitor, author_provider=author_provider)

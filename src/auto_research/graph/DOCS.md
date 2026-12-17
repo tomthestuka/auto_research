@@ -272,7 +272,8 @@ nothing re-spawns recursively.
   also one a resumed run never wired (its model from its seat file, `units.spawn.seat_model`), and
   `CommandContext.stopped_by` reads the registry (`/steer` refuses a stopped unit).
 - `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason, spawner=None)` —
-  `unit.spawn` for each starting unit (instance = its name, its topology parent named, no call) and
+  `unit.spawn` for each starting unit (instance = its name, its topology parent named, no call, its `runtime`
+  from `units.runtime.runtime_name`) and
   `unit.end` for every instance still open (recorded, never raised, idempotent), leaf to root in
   `spawner.teardown_order()` when given. Reasons: "the run ended" (`end_run`), "the run was stopped" /
   "the run failed" (a stop's or a channel failure's cleanup), "the run's setup failed", and the run's
@@ -487,3 +488,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   run holding the contract; tests pin a resume's recorded pins through `run_research` and `store.launch.error`.
 - 2026-12-16 — Module colead_shell, row ST4: the stop checklist's "child units closed leaf to root" is ✗, naming the children, when a child's close timed out or failed (it read ✓ after a `spawn.close_timeout`).
 - 2026-12-16 — Module colead_shell, row ST4 (F6): `Spawner.close_problems()` names only children still closing after the last close ("still closing after N s") or whose close failed; a late close stays the ledger's `spawn.close_timeout`.
+- 2026-12-17 — Row H1 (module ui_harness): `open_unit_instances` passes each starting seat's `runtime_name` to `open_instance`, so its `unit.spawn` names the harness.
