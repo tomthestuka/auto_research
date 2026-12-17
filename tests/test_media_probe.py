@@ -185,7 +185,6 @@ def test_an_unwritable_runtime_dir_is_reported_with_the_checklist(tmp_path, monk
     assert "Permission denied" in out and "(ledger not written)" in out
 
 
-@pytest.mark.xfail(strict=True, reason="small_defects row 5: member_media is not run after a failed check")
 def test_a_failed_required_env_sends_no_paid_request(tmp_path, monkeypatch, capsys):
     """Installer audit (2026-12-17, run1.log): ``required_env`` failed and ``member_media`` still sent every member its
     image and PDF. The paid check carries the checklist's not-run-after-failure marker: once ``required_env`` has

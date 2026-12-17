@@ -1614,7 +1614,6 @@ _STATEMENT_S = 1
 _STATEMENT_BOUND_S = 5
 
 
-@pytest.mark.xfail(strict=True, reason="small_defects row 3: statement_timeout read from store_statement_timeout_s")
 def test_a_record_checks_statement_is_cancelled_within_the_statement_timeout_setting(world):
     """``store_statement_timeout_s`` bounds a record check's statement (``StoreRecords.retired``): held behind a lock
     another session takes on ``catalog.retired_object``, the server cancels it (psycopg's ``QueryCanceled``, the
@@ -1631,7 +1630,6 @@ def test_a_record_checks_statement_is_cancelled_within_the_statement_timeout_set
     assert time.monotonic() - started < _STATEMENT_BOUND_S
 
 
-@pytest.mark.xfail(strict=True, reason="small_defects row 3: statement_timeout read from store_statement_timeout_s")
 @pytest.mark.parametrize("table", ["catalog.product", "catalog.event"], ids=["claims-released", "window-opened"])
 def test_a_calls_opening_catalog_reads_are_cancelled_within_the_statement_timeout_setting(world, table):
     """A call's opening reads of the catalog (giving up the claims an ended call left, ``catalog.product``; the
@@ -1649,7 +1647,6 @@ def test_a_calls_opening_catalog_reads_are_cancelled_within_the_statement_timeou
     assert world.sandbox.tool_calls == []
 
 
-@pytest.mark.xfail(strict=True, reason="small_defects row 3: statement_timeout read from store_statement_timeout_s")
 def test_the_run_retirements_read_is_cancelled_within_the_statement_timeout_setting(world):
     """The report's read of a run's retirements (``store.retire.retirements``, the admin login) runs under
     ``store_statement_timeout_s``: held behind a lock on ``catalog.event``, cancelled within the setting."""
@@ -1666,7 +1663,6 @@ def test_the_run_retirements_read_is_cancelled_within_the_statement_timeout_sett
     assert time.monotonic() - started < _STATEMENT_BOUND_S
 
 
-@pytest.mark.xfail(strict=True, reason="small_defects row 3: store_statement_timeout_s a runtime wait")
 def test_the_statement_timeout_setting_is_read_with_the_runtimes_waits():
     """Guard: ``store_statement_timeout_s`` is one of the runtime's waits (``env.runtime_timeouts``), its default the
     10 s the code used before it became a setting, documented in the example configuration."""
