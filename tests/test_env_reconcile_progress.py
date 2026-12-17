@@ -192,7 +192,6 @@ def test_no_heartbeat_names_a_build_before_its_start_is_recorded(tmp_path, monke
     assert all(b["data"]["env"] is None for b in before), [b["summary"] for b in before]
 
 
-@pytest.mark.xfail(strict=True, reason="test_health R1: run_builds returns before the start records land")
 def test_the_build_start_is_recorded_before_the_result_the_caller_records_next(tmp_path, monkeypatch):
     """A build that ends while the ledger is still recording `env.build.start` (a slow ledger, a fast
     build): `run_builds` waits for the start lines before it returns, so the caller's `env.build`
