@@ -943,3 +943,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   sent it twice): the Activity lists the steers the human sent the agent from `unit.steers` (the ledger), each with
   its text, when it was sent and its state (queued, delivered in a turn, not delivered and why); new steers count
   toward the scroll to the end.
+- 2026-12-16 — Row J2 of ui_harness: the panel's kept width at 1440 failed its browser test, the product was right. The
+  saved share (`{"map":38,"panel":62}`) is restored on the first frame after a reload; the panel's pixel width then
+  grows 537 → 570 px as the sidebar's 200 ms fold widens the split. The test now waits for the folded sidebar and no
+  running CSS transition (`SETTLED`) before it measures.

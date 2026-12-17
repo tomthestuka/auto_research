@@ -30,6 +30,12 @@ SPLITS = ("() => JSON.stringify(Object.keys(localStorage).filter(k => k.includes
           ".map(k => [k, localStorage.getItem(k)]))")
 
 
+#: The work area has its width: an open panel folds the sidebar (a 200 ms width transition), which widens the split;
+#: a pane's share is kept, so its pixel width is a person's only once the fold has finished.
+SETTLED = ("() => document.querySelector('[data-slot=sidebar]')?.dataset.state === 'collapsed'"
+           " && !document.getAnimations().some(a => a instanceof CSSTransition)")
+
+
 def _off_thread(fn, *args):
     """``fn(*args)`` in a thread of its own: production's monitor runs its own event loop (``asyncio.run``), which the
     sync Playwright's loop on this thread forbids (``tests/ui_e2e._in_thread``'s reason)."""
@@ -121,6 +127,7 @@ def test_p1_every_point_of_the_agent_panel_is_the_panels_and_its_width_is_kept(w
           return out }""")
         assert covered == [], covered[:5]
         if width >= 1280:
+            page.wait_for_function(SETTLED)
             handle = page.get_by_role("separator", name="Resize agent panel")
             before = page.get_by_role("region", name="Session a1").bounding_box()["width"]
             saved = page.evaluate(SPLITS)
@@ -134,6 +141,7 @@ def test_p1_every_point_of_the_agent_panel_is_the_panels_and_its_width_is_kept(w
             page.wait_for_function(f"() => ({SPLITS})() !== {json.dumps(saved)}")
             page.reload()
             page.get_by_role("region", name="Session a1").wait_for()
+            page.wait_for_function(SETTLED)
             assert abs(page.get_by_role("region", name="Session a1").bounding_box()["width"] - after) < 2
 
 
