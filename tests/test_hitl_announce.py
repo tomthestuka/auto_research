@@ -187,7 +187,6 @@ def test_a_telegram_reply_to_a_question_answers_it_and_announces_nothing():
     assert all(inbox == [] for inbox in inboxes.values()), inboxes
 
 
-@pytest.mark.xfail(strict=True, reason="announce row B: a reply-to a closed question is announced to the team today")
 def test_a_telegram_reply_to_an_answered_question_reaches_its_asker_as_a_steer():
     """Main's ruling (b), 2026-12-17: a reply-to a question already closed (here answered by an earlier reply) goes
     to the agent that asked it as a steer, and the bot says so; no other agent is told."""
@@ -212,7 +211,6 @@ def test_a_telegram_reply_to_an_answered_question_reaches_its_asker_as_a_steer()
     assert "a1" in told and "steer" in told.lower() and "announce" not in told.lower(), sent
 
 
-@pytest.mark.xfail(strict=True, reason="announce row B: a reply-to a timed-out question is announced to the team today")
 def test_a_telegram_reply_to_a_timed_out_question_reaches_its_asker_as_a_steer():
     from auto_research.hitl.telegram import TelegramHandler
 
@@ -557,7 +555,6 @@ def test_a_refused_announcement_shows_the_runs_refusal_under_the_humans_words(tm
 # ── the terminal: one question at a time ───────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A5: every question open on the terminal shares one stdin read today")
 def test_the_terminal_shows_and_answers_one_question_at_a_time_in_order(monkeypatch):
     """Main's ruling (d), 2026-12-17: two questions open at once on the terminal are shown one at a time, in the
     order asked; a typed line answers only the question shown, and the next is shown once it is answered."""
