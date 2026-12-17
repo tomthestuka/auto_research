@@ -1856,6 +1856,10 @@ class Calls:
     parallel: bool = False
 
 
+#: Loop passes a request or a tool run of :class:`DoorScriptRuntime` takes before it waits for the driver.
+_REQUEST_PASSES = 50
+
+
 class DoorScriptRuntime:
     """An agent runtime over a script of requests: each request's door calls go to the door, its
     own tools answer in place; one SDK turn per ``send``; ``interrupt`` stops it between steps."""
@@ -1878,6 +1882,9 @@ class DoorScriptRuntime:
         self._turn: asyncio.Task | None = None
         self._stop = False
         self._unsampled: list[str] = []
+        #: The driver's reads waiting in :meth:`next_event`; set at each change (:meth:`_settle`).
+        self._getters = 0
+        self._tick = asyncio.Event()
 
     async def send(self, message: ModelMessage) -> None:
         self.sent.append(message.content)
@@ -1899,15 +1906,34 @@ class DoorScriptRuntime:
         self._stop = True
 
     async def next_event(self):
-        return await self.events.get()
+        self._getters += 1
+        self._poke()
+        try:
+            return await self.events.get()
+        finally:
+            self._getters -= 1
+            self._poke()
 
     async def _settle(self) -> None:
-        # An SDK's request and a tool's run take time: the driver reads each event (and wakes on a
-        # poke) before the runtime takes its next step, as it does against a real model. An eager
+        # An SDK's request and a tool's run take time (the passes, in which the driver acts on a
+        # poke or a wake); then the runtime steps on only once the driver has read every event and
+        # handled it: the queue empty and the driver back waiting for the next (``claude_agent_sdk``
+        # ``_settled``, which its pre-tool hook waits for), however long its handling took. An eager
         # runtime takes its next step at once (the Claude CLI starts the next request as soon as a
         # result is back).
-        for _ in range(0 if self.eager else 50):
+        if self.eager:
+            return
+        for _ in range(_REQUEST_PASSES):
             await asyncio.sleep(0)
+        while True:
+            tick = self._tick
+            if self.events.empty() and self._getters > 0:
+                return
+            await tick.wait()
+
+    def _poke(self) -> None:
+        tick, self._tick = self._tick, asyncio.Event()
+        tick.set()
 
     async def _run(self) -> None:
         while True:
