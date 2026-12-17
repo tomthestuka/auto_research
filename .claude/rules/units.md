@@ -311,6 +311,15 @@ state under the data dir).
   that has filed (`rebrief`, up to `max_briefs` per child), every brief and ask paired with the one report answering it
   (`answers` on the filed record and the delivery; 6a row N); a child holds the coding pipeline when the grant its parent passed lists a toolkit; an interrupted `spawn` is answered from
   the ledger with what was done.
+- **The human's words** (user ruling 2026-12-17): only an explicit reply answers a question (a Telegram reply-to; in
+  the UI the asker's panel, opened by the thread's Reply). A Telegram reply-to a question already closed (answered or
+  timed out) reaches its asker as a steer. A steer typed in an agent's panel reaches that agent. Anything else becomes
+  one announcement: the dock box, a plain Telegram message, `/steer all`. It reaches every live unit of the team and
+  the overseer, never a coding link's coder or co-lead (`hitl.commands.announce_command`). Each recipient gets one
+  `inbox.put` of kind `announcement` (`announce/<id>/<instance>`), all under one `hitl.command {command: announce, to,
+  announcement}`; a unit a parent's stop ended is skipped. It is delivered, woken and restored like a steer, and mints
+  no receipt; a refusal (empty text, no live recipient) puts nothing and is answered. The terminal shows one question
+  at a time, in the order asked.
 - **A job to an existing unit** (row RC2, `units/spawn.py` `Spawner.ask`): any unit may ask any unit its channel lists
   (never itself, the human or the coder) a job, `ask(to, brief)`, the brief a `JobBrief` (`question`, `wanted`,
   `start_from`) judged once at the ask by the `job` class's jobs and minted as the receiver's input receipt; it returns

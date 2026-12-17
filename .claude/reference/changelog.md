@@ -403,3 +403,11 @@ periods, one clause per ruling; detail in git history.
   debates_used); `pipeline.stage.retry` ledger line; a landing's re-gate and re-review use the stages and its
   infrastructure and co-lead give-backs count (main's Q2); a restart's queued landing retries its gate and records a
   counted give-back; the commit stage does not retry (main's Q1: it needs an idempotent landing first).
+- 2026-12-17 — Module announce merged (user ruling "make them all announce"): only an explicit reply answers a
+  question (Telegram reply-to, the asker's panel via the thread's Reply); the dock box, a plain Telegram message and
+  `/steer all` are one announcement to every live team unit and the overseer, never a link's coder or co-lead (inbox
+  kind `announcement`); a plain Telegram message before the run takes messages is told it reached nobody, never
+  dropped. Main's rulings: no special case for the launch ping (a reply-to confirms it); a reply-to a closed question
+  reaches its asker as a steer; a panel with its agent's question open answers; `/steer all` is the announcement; the
+  terminal shows one question at a time (residual: a line typed for a question just answered from the UI answers the
+  next). Supersedes ui_dock F1.

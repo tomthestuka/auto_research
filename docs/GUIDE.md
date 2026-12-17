@@ -263,7 +263,7 @@ Over **Telegram** (recommended) or Slack, from your phone:
 - `/status [question]`: opens with the run's counters (helper agents started, questions between agents, messages,
   time spent waiting, spend per agent and per group, accepted reports and their citations by box, cost per accepted
   evidence citation); then a reporter agent reads the run's record and answers.
-- `/steer <id> <message>`: a nudge to one agent at its next step (`all` for every agent).
+- `/steer <id> <message>`: a nudge to one agent at its next step; `/steer all <message>` is an announcement (below).
 - `/stop`: stops the run at once, like Ctrl-C for a run with no terminal. It cleans up from the
   newest helper agents back to the starting ones (agents, sandboxes, the coding work in progress,
   saved as a patch, store keys, the connector), posts a checklist of what landed, and composes no
@@ -271,8 +271,14 @@ Over **Telegram** (recommended) or Slack, from your phone:
 
 `python -m auto_research.monitor metrics <ledger folder>` prints the same counters for any run, finished or live.
 
-Questions an agent asks you, and the reports the reviewer sends, arrive on the same channel; reply
-in plain text. With `channel_mirror: true` the agents' messages to each other are copied to your
+Questions an agent asks you, and the reports the reviewer sends, arrive on the same channel. To answer one, reply to
+its message (long-press it, then Reply); a reply to any part of a long question counts. A reply to a question already
+answered or timed out reaches the agent that asked it, as a steer, and the bot says so. Anything else you type is an
+announcement: it reaches every agent of the team at its next step (the reviewer, the librarian, the analysts and the
+overseer, never a coding link's coder or reviewer), and the bot confirms whom it reached. Files go only with a reply to
+a question; a file sent otherwise is not passed on, though its caption is announced. An edit is not passed on; send a
+new message. With `--human cli` the terminal shows the agents' questions one at a time, in the order asked; the line
+you type answers the question shown. With `channel_mirror: true` the agents' messages to each other are copied to your
 chat, read-only.
 
 ### In a browser
@@ -304,17 +310,21 @@ UI listens on 127.0.0.1 only and needs no Node to run (its built files are commi
   a link names its coder's harness), and "Steer <agent>", whose reply shows under the box. Activity also lists the
   steers you sent the agent, each queued, delivered in a turn, or not delivered and why, kept across switching
   panels and reloading. Drag the panel's edge to resize it (the width is kept in this browser). Esc,
-  clicking the agent again or the empty map, and the browser's Back close the panel. The conversation on the right is the run's thread with you: questions, reports, your answers, and
-  lines where the run started, stopped or resumed. A question or a report waiting for you stays
-  where it was asked, marked "waiting for you"; the box at the foot answers it, and once it has scrolled out of view
-  a line above the box ("<agent> asks · jump") brings it back. Type `/` in the empty box (or press ⌘K / Ctrl+K) for the command palette: status, stop or
+  clicking the agent again or the empty map, and the browser's Back close the panel. The conversation on the right is the run's thread with you: questions, reports, your answers,
+  announcements, and lines where the run started, stopped or resumed. A question or a report waiting for you stays
+  where it was asked, marked "waiting for you", with a Reply button; once it has scrolled out of view a line above the
+  box ("<agent> asks · jump") brings it back. Reply opens the asking agent's panel, whose box answers that question (it
+  says so); with no question open, the panel's box steers the agent. The box at the foot of the conversation tells the
+  whole team: your words reach every agent at its next step. If a question appears while you are typing, your words
+  are not sent as its answer: the box keeps them and asks you to press Enter again. Type `/` in the empty box (or press ⌘K / Ctrl+K) for the command palette: status, stop or
   resume, a report version, any agent, steer an agent, the theme, the sidebar. Typed `/status` and `/stop` still
   work; `/steer <agent> <text>` opens that agent's panel with your words in its steer box, for you to send; any
-  other text starting with `/` is sent as your answer. Report (top bar) opens a version in a new tab; Stop and
+  other text starting with `/` is announced. Report (top bar) opens a version in a new tab; Stop and
   Resume ask for confirmation, then say what they are doing: "Stopping…" with the stop's steps over the map until
   the run has ended (a failed stop offers "Retry stop"), and "Resuming…" until the run is back or says why not.
 - A run launched for the browser alone starts at once; a run attended on Telegram, Slack or the terminal first asks
-  you there to confirm the channel works (the browser shows that question but cannot answer it).
+  you there to confirm the channel works; reply to that message to confirm (the browser shows that question but cannot
+  answer it).
 - Closing the browser or restarting the UI leaves the run running; reopen it and the page catches up. A run
   launched with `--human ui` is answered from the browser; on a Telegram run, an answer typed in the browser is
   echoed to the chat, and the first answer from either side counts.
