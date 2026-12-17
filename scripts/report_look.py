@@ -1,6 +1,7 @@
 """Screenshots of report.html for the look (module report_polish): a fixture report or a given one.
 
-    PYTHONPATH=<checkout>/src:<checkout> python scripts/report_look.py [--page <report.html>] [--out DIR]
+    PYTHONPATH=<checkout>/src:<checkout> python scripts/report_look.py [--page <report.html> | --report <review.jsonl>]
+        [--value LABEL] [--out DIR]
 
 Without ``--page`` it renders a realistic fixture report through production: a worker's loop runs three chained
 toolkit calls (a pinned store object read, a fit taking the product by ``$ref`` with a chosen threshold, a plot
@@ -9,6 +10,12 @@ taking the fit by ``$ref`` that writes a real PNG and a table), with the fake to
 citing evidence, choice, fixed and paper values. The fixture's toolkit, receipts and ledger go under ``DIR/fixture``.
 Then Playwright's Chromium shoots the page at 1440 and 1024 wide in light and dark (full page), a value's open
 popover and the full chain behind it (each light and dark), the popover at 390 wide, and prints the page to PDF.
+``--report`` names a run's filed root report (``<ledger>/reports/<root>/review<n>.jsonl``, its last line): it is
+rendered again through today's renderer (``report.html.render_html``) over that run's receipts and ledger into
+``DIR/page/``, then shot. ``--value`` opens the box whose ``aria-label`` it names (``"evidence: 1.45e6"``) instead
+of the first evidence box. Every set also gets the README's shots, light at 1100 wide and scale 2: the page's top
+(header through the key findings, ``readme-top.png``), the value's popover alone in a tall window
+(``readme-value.png``) and each figure as the page shows it (``readme-figure-<n>.png``).
 ``DIR`` defaults to ``logs/dev/report-look/<UTC stamp>/``. Needs matplotlib and Playwright's Chromium.
 """
 
@@ -21,11 +28,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from auto_research.agents.react import SandboxToolProvider
-from auto_research.agents.reviewer_tools import ReviewerRender, reviewer_turn_problems
+from auto_research.agents.reviewer_tools import REVIEWER_SOURCE, ReviewerRender, reviewer_turn_problems
 from auto_research.agents.roles import AnalystAgent
 from auto_research.models import ModelResponse, ToolCall
 from auto_research.monitor.events import RunMonitor
 from auto_research.provenance import ReceiptStore, ScopedLookup, sha256_file
+from auto_research.provenance.store import RunView
+from auto_research.report.html import render_html
 from auto_research.schemas.artifacts import FigureRef
 from auto_research.schemas.review import ReviewerReport, ReviewerSection, ReviewerTable
 from tests.doubles import FakeRegistry, FakeSandbox, StoreRecordsStandIn
@@ -155,21 +164,74 @@ def fixture(out: Path) -> Path:
     return render.html.html_path
 
 
-def shoot(page_path: Path, out: Path) -> None:
-    """Full pages at 1440 and 1024 wide, light and dark; the first evidence value's popover opened from the
-    keyboard (its window and the popover alone) and the full chain behind it; the popover at 390 wide; a print."""
+def from_run(report_file: Path, out: Path) -> Path:
+    """The run's filed root report (``report_file``'s last line) rendered again through today's renderer over the
+    run's receipts and ledger (``report_file``'s ledger folder, two levels up), into ``out``."""
+    ledger = report_file.resolve().parents[2]
+    report = ReviewerReport.model_validate_json(report_file.read_text(encoding="utf-8").splitlines()[-1])
+    store = ReceiptStore(ledger / "receipts", read_only=True)
+    result = render_html(report, RunView(store), out, run_id=ledger.name, ledger=ledger / "monitor.jsonl",
+                         own_source=REVIEWER_SOURCE)
+    assert result.html_path is not None and not result.problems and not result.errors, (result.problems, result.errors)
+    return result.html_path
+
+
+def readme(page_path: Path, out: Path, value: str | None) -> None:
+    """The README's shots, light at 1100 wide and scale 2: the page's top, the value's popover, each figure."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={"width": 1100, "height": 900}, color_scheme="light", device_scale_factor=2)
+        page = ctx.new_page()
+        page.goto(page_path.as_uri())
+        top = page.locator("header.head").bounding_box()
+        end = page.locator("section.findings").bounding_box()
+        page.screenshot(path=str(out / "readme-top.png"), full_page=True,
+                        clip={"x": top["x"] - 24, "y": top["y"] - 24, "width": top["width"] + 48,
+                              "height": end["y"] + end["height"] - top["y"] + 48})
+        for n, figure in enumerate(page.locator("main figure.fig").all(), 1):
+            box = figure.bounding_box()
+            page.screenshot(path=str(out / f"readme-figure-{n}.png"), full_page=True,
+                            clip={"x": box["x"] - 16, "y": box["y"] - 16, "width": box["width"] + 32,
+                                  "height": box["height"] + 32})
+        ctx.close()
+        ctx = browser.new_context(viewport={"width": 1100, "height": 2400}, color_scheme="light", device_scale_factor=2)
+        page = ctx.new_page()
+        page.goto(page_path.as_uri())
+        popover = _open(page, value)
+        box = popover.bounding_box()
+        stores = popover.locator("li.step.store")
+        # The chain down to its second store object: the rest of the store objects is the same kind of step.
+        end = stores.nth(min(1, stores.count() - 1)).bounding_box() if stores.count() else box
+        page.screenshot(path=str(out / "readme-value.png"),
+                        clip={"x": box["x"], "y": box["y"], "width": box["width"],
+                              "height": min(box["y"] + box["height"], end["y"] + end["height"] + 12) - box["y"]})
+        browser.close()
+
+
+def _open(page, value: str | None):
+    """Open the popover of the box ``value`` names by its ``aria-label`` (else the first evidence box) from the
+    keyboard; the open popover."""
+    box = page.locator(f'main button.num.box[aria-label="{value}"]' if value else "main button.num.box-evidence").first
+    box.scroll_into_view_if_needed()
+    page.evaluate("b => window.scrollBy(0, b.getBoundingClientRect().top - innerHeight / 4)", box.element_handle())
+    box.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(250)
+    return page.locator("[popover]:popover-open").last
+
+
+def shoot(page_path: Path, out: Path, label: str | None = None) -> None:
+    """Full pages at 1440 and 1024 wide, light and dark; the value's popover (``label``, else the first evidence
+    box's) opened from the keyboard (its window and the popover alone) and the full chain behind it; the popover
+    at 390 wide; a print."""
     from playwright.sync_api import sync_playwright
 
     out.mkdir(parents=True, exist_ok=True)
 
     def open_value(page):
-        box = page.locator("main button.num.box-evidence").first
-        box.scroll_into_view_if_needed()
-        page.evaluate("b => window.scrollBy(0, b.getBoundingClientRect().top - innerHeight / 4)", box.element_handle())
-        box.focus()
-        page.keyboard.press("Enter")
-        page.wait_for_timeout(250)
-        return page.locator("[popover]:popover-open").last
+        return _open(page, label)
 
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -210,12 +272,21 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--page", type=Path, help="an existing report.html to shoot (default: the fixture's)")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--page", type=Path, help="an existing report.html to shoot (default: the fixture's)")
+    source.add_argument("--report", type=Path, help="a run's filed report (reports/<root>/review<n>.jsonl), rendered again")
+    parser.add_argument("--value", help='the aria-label of the box whose popover to open, e.g. "evidence: 1.45e6"')
     parser.add_argument("--out", type=Path, help="where the shots go (default: logs/dev/report-look/<UTC stamp>/)")
     args = parser.parse_args()
     out = args.out or Path("logs/dev/report-look") / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    page = args.page.resolve() if args.page else fixture(out / "fixture")
-    shoot(page, out)
+    if args.page:
+        page = args.page.resolve()
+    elif args.report:
+        page = from_run(args.report, out / "page")
+    else:
+        page = fixture(out / "fixture")
+    shoot(page, out, args.value)
+    readme(page, out, args.value)
     print(out)
 
 
