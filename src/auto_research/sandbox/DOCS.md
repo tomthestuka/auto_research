@@ -909,7 +909,8 @@ is handed its task with the first text that reaches it (`AuthoringSession.send`)
 on its `PYTHONPATH`). `AuthoringSession.commit` lands through `merge_queue.land` (below): under the
 toolkit's lock, re-applied onto a moved base with the CI pipeline run again there and the co-lead
 asked again only when the change's patch id changed; a change the landing gives back
-(`LandingReturned`) refunds the submission, drops a verdict over the old tree and hands the coder its
+(`LandingReturned`) refunds the submission (not a give-back of a spent or recurring gate or review stage,
+`COUNTED_RETURNS`, main's ruling Q2), drops a verdict over the old tree and hands the coder its
 next turn (`AuthoringSession._returned`), then raises for the holder to read. `aclose` saves the
 uncommitted work as a `tool_author_failed_<spec-id>_<rand>.patch` in the link folder
 (`_reset_direct_tree` over the session's tree, event `coder.tree_reset`) and removes the worktree
@@ -943,13 +944,17 @@ def landing_trailers(session) -> dict[str, str]
   with `--reject`, every hunk that applies landing and each refused one kept as `<path>.rej`
   (`Rebased(conflicts, rejected, patch)`). The session's base becomes `H` (`AuthoringSession.moved_to`,
   persisted). Conflicts or rejected hunks raise `LandingReturned("conflict")` naming the files and the
-  saved patch, no CI or review run. Clean: the CI pipeline again (`run_gate_step`; a failure is
-  `LandingReturned("ci")`, one for a cause outside the change `LandingReturned("infrastructure")`,
-  which starts no coder turn and keeps the review), then the patch id (`patch_id`, `git
+  saved patch, no CI or review run. Clean: the CI pipeline again through the gate stage (`gate_stage`, a
+  passing infrastructure failure run again in place; a failure is `LandingReturned("ci")`, one for a cause
+  outside the change, its retries spent or likely to recur, `LandingReturned("infrastructure")`, which starts
+  no coder turn, keeps the review and counts the submission), then the patch id (`patch_id`, `git
   patch-id --stable`) against the reviewed one: equal, the verdict is carried to the new manifest
-  (`carry_review`, event `review.carried`); different, the co-lead again (`run_review_step`; a
-  rejection or a failed review is `LandingReturned("review")`, an account-wide failure raised as it
-  is; a review that raised also drops the approval of the old change). Then `commit_on_branch` (the manifest and brief bindings, the bytecode purge, `approve_edit`
+  (`carry_review`, event `review.carried`); different, the co-lead again through the review stage
+  (`review_stage`, a passing co-lead failure restarted as a fresh review turn; a rejection, or a review that
+  raised otherwise, is `LandingReturned("review")`, refunded; a co-lead failure `review_failure` classifies,
+  its retries spent or likely to recur, is `LandingReturned("colead")`, counted; an account-wide failure is
+  raised as it is; a review that raised also drops the approval of the old change). The plain commit failures
+  (a git error, a timeout, a refused fast-forward) are not retried (main's ruling Q1). Then `commit_on_branch` (the manifest and brief bindings, the bytecode purge, `approve_edit`
   with `landing_trailers`), `pipeline.land.intent {toolkit, link, sha}` (row K8 adopts it at resume when
   the branch holds the SHA, `on_branch`),
   `fast_forward` (`merge --ff-only`, hooks off; a refusal undoes the session commit,
@@ -958,7 +963,8 @@ def landing_trailers(session) -> dict[str, str]
   holder, `units.pipeline.Chain`'s stop arm, row S4; the run's `/stop`) waits for it, still under the
   lock, writes `pipeline.land` when it moved the branch (a refused one leaves the commit on the session branch, which the session's close saves as a patch), then re-raises:
   whoever reconciles next reads a settled branch (a second cancel in that wait leaves it as before). Events:
-  `pipeline.land.rebased`, `pipeline.land.returned` (the session's, with the refund), `review.carried`;
+  `pipeline.land.rebased`, `pipeline.land.returned` (the session's, with `counted` and the refund when not
+  counted), `review.carried`;
   at `land`'s entry, before the lock, `pipeline.land.queue {toolkit, link, verdict, member, patch_id,
   manifest_sha256, brief_sha256}` (`QUEUE_EVENT`, `queued_acceptance`): what the change was accepted on,
   so a resume lands a link that waited here again on that verdict, for the identical changeset only
@@ -2811,3 +2817,4 @@ says otherwise.
   `coder.tool_result` records `tool_use_id`; additive, no `LEDGER_FORMAT` bump (the UI fold joins by them).
 - 2026-12-17 — Row H1 (module ui_harness): `coder.session_start` carries `runtime`, the pipeline the coder member selected (`AuthoringSession(coder_runtime=)`, set by `build_authoring_session`); additive, no `LEDGER_FORMAT` bump.
 - 2026-12-17 — Module stage_retry, row SR1: `AuthoringSession.gate_stage` / `review_stage` (tenacity `AsyncRetrying` under `tool_author_stage_retries`, a `pipeline.stage.retry` line before each wait, the wait ending at the halt), `review.review_failure` / `ReviewFailure` (the classification moved from `react._colead_failure`), `merge_flow.stage_retries`, `infrastructure_cause`, `STAGE_RETRY_EVENT`; `colead_refunds` / `infra_refunds` removed.
+- 2026-12-17 — Module stage_retry, row SR2: the landing's re-gate and re-review at a moved base run through `gate_stage` / `review_stage`; a give-back for a spent or recurring infrastructure re-gate (`infrastructure`) or co-lead failure (new reason `colead`) counts the submission (`merge_queue.COUNTED_RETURNS`, main's ruling Q2; `pipeline.land.returned` carries `counted`); a conflict, a failing CI, a rejection and the root checkout stay refunded; commit failures are not retried (Q1).

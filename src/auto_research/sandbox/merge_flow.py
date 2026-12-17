@@ -2747,7 +2747,8 @@ class AuthoringSession:
         toolkit's lock, re-applying the change onto a moved base first, and fast-forwards the root
         checkout. A change the landing gives back (:class:`~auto_research.sandbox.merge_queue.LandingReturned`:
         a conflict, a failing CI pipeline or a changed patch the co-lead rejects at the new base)
-        refunds this submission and hands the coder its next turn, then raises for the holder to read.
+        refunds this submission (not one its gate or review stage gave back spent, :meth:`_returned`)
+        and hands the coder its next turn, then raises for the holder to read.
         A session built by hand on its own worktree commits on that worktree's branch alone."""
         manifest = self.last_gate.manifest if self.last_gate is not None else None
         if self._direct_branch is not None:
@@ -2868,10 +2869,16 @@ class AuthoringSession:
 
     async def _returned(self, exc: Any) -> None:
         """A change the merge queue gave back (``merge_queue.LandingReturned``): the submission is
-        refunded (a moved base is no fault of the coder's), a verdict over the old tree no longer
+        refunded (a moved base is no fault of the coder's), except when the landing's gate or review
+        stage gave it back with its retries spent or a failure likely to recur
+        (``merge_queue.COUNTED_RETURNS``, main's ruling Q2); a verdict over the old tree no longer
         stands, and the coder, given ``exc.coder_text``, starts its next turn on the tree as the
         landing left it."""
-        self.submits_used = max(0, self.submits_used - 1)
+        from auto_research.sandbox.merge_queue import COUNTED_RETURNS
+
+        counted = exc.reason in COUNTED_RETURNS
+        if not counted:
+            self.submits_used = max(0, self.submits_used - 1)
         if exc.reason in ("conflict", "ci"):
             self.last_review = None
             self._reviewed_manifest = None
@@ -2880,8 +2887,9 @@ class AuthoringSession:
             self.last_gate = None
         await _emit(
             self._monitor, "pipeline.land.returned", level=3,
-            summary=f"{self.link}: landing gave the change back ({exc.reason}); the submission is not counted",
-            data={"toolkit": self.target.name, "link": self.link, "reason": exc.reason,
+            summary=f"{self.link}: landing gave the change back ({exc.reason}); the submission is "
+                    + ("counted" if counted else "not counted"),
+            data={"toolkit": self.target.name, "link": self.link, "reason": exc.reason, "counted": counted,
                   "files": list(exc.files), "base": self._base_ref, "submits_used": self.submits_used},
         )
         if exc.coder_text:

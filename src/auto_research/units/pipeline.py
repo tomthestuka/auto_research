@@ -1938,7 +1938,8 @@ class Chain:
         session.reviewed_by = queued.get("member")
         session.reviewed_spec_sha = queued.get("brief_sha256") or (brief.sha256 if brief is not None else None)
         # The submission the run stopped in is charged now that it lands (a landing given back refunds it,
-        # ``AuthoringSession._returned``), so its refund never undercounts (review K8-3).
+        # ``AuthoringSession._returned``, except a spent or recurring gate or review stage, which counts it),
+        # so its refund never undercounts (review K8-3).
         session.submits_used = int(getattr(session, "submits_used", 0) or 0) + 1
         try:
             sha = await session.commit(review.commit_summary.strip() or session.tool_spec.proposed_tool_name)
