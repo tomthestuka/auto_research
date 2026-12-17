@@ -34,8 +34,8 @@ describe('row S2 — the stream\'s stop and a resume', () => {
   })
 })
 
-const notice = (seq: number, text: string) => ({ seq, kind: 'notice', sender: 'run', at: '2026-12-07T11:00:00Z',
-  text: [{ type: 'plain', text }], query_id: null, open: null, source: null, version: null, run: null })
+const notice = (seq: number, text: string, run: string | null = null) => ({ seq, kind: 'notice', sender: 'run', at: '2026-12-07T11:00:00Z',
+  text: [{ type: 'plain', text }], query_id: null, open: null, source: null, version: null, run })
 
 async function resumeSent(runId = 'r-stopped') {
   const opened = await openRun(`/runs/${runId}`)
@@ -55,11 +55,19 @@ describe('a resume the run refuses after its 202', () => {
     expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled()
   })
 
-  test('the wait ends on the run\'s refusal notice, shown in the run\'s words', async () => {
+  test('the wait ends on the notice the server marks refused, shown in the run\'s words', async () => {
     const { again } = await resumeSent()
-    again.send('conversation', 901, notice(901, 'Resume refused: the ledger is locked by another process'))
+    again.send('conversation', 901, notice(901, 'Resume refused: the ledger is locked by another process', 'refused'))
     await waitFor(() => expect(screen.queryByText('Resuming…')).not.toBeInTheDocument())
     expect(await screen.findAllByText(/Resume refused: the ledger is locked/)).not.toHaveLength(0)
+  })
+
+  test('the mark ends the wait whatever the words, and the words alone do not', async () => {
+    const { again } = await resumeSent()
+    await act(async () => again.send('conversation', 901, notice(901, 'Resume refused: said by a notice with no mark')))
+    expect(screen.getByText('Resuming…')).toBeInTheDocument()
+    again.send('conversation', 902, notice(902, 'The ledger is locked by another process', 'refused'))
+    await waitFor(() => expect(screen.queryByText('Resuming…')).not.toBeInTheDocument())
   })
 
   test('a run that is running again keeps the wait until its "resumed" divider', async () => {

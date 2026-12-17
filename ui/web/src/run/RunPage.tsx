@@ -259,9 +259,9 @@ function RunView({ runId }: { runId: string }) {
     if (stopRequest && entries.some((e) => e.kind === 'run' && e.run === 'resumed' && e.seq > stopRequest.from)) setStopRequest(null)
   }, [entries, stopRequest])
   // a resume refused after its 202 (`run.resume.refused`) or a process that died before `run.resume`: the wait ends when
-  // the stream reports the run not running after Resume was sent, or the run's refusal notice shows in the thread
+  // the stream reports the run not running after Resume was sent, or the notice the server marks `refused` shows in the thread
   const refusal = resumeFrom === null ? undefined
-    : entries.find((e) => e.kind === 'notice' && e.sender === 'run' && e.seq > resumeFrom && plainText(e).startsWith('Resume refused'))
+    : entries.find((e) => e.kind === 'notice' && e.run === 'refused' && e.seq > resumeFrom)
   const resumeEnded = resumeFrom !== null && streamState !== null && streamState !== 'running' && runSeq > resumeFrom
   useEffect(() => {
     if (!refusal && !resumeEnded) return

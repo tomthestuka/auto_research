@@ -357,6 +357,28 @@ def test_the_run_end_line_decides_the_state_and_a_refused_attempt_changes_nothin
     assert [e.data.state for e in view.set_alive(False) if e.type == "run"] == ["died"]
 
 
+@pytest.mark.slow
+def test_a_refused_resume_reads_in_the_thread_as_the_runs_own_notice(tmp_path, monkeypatch):
+    """A resume production refuses writes ``run.resume.refused``; the thread shows it as a ``run`` notice marked
+    ``refused`` (the web ends its "Resuming…" wait on that mark, never on the words), the run's own summary as
+    its text, and none for a run that was never refused."""
+    from auto_research import run_access
+    from auto_research.graph.runtime import ResumeRefused
+    from auto_research.monitor.events import read_rows
+    from tests.ui_server_runs import _ledger_options
+
+    rows = _spawn_run(tmp_path, monkeypatch)
+    assert not [e for e in _folded(rows)[1] if e.type == "conversation" and e.data.run == "refused"], "premise"
+    with pytest.raises(ResumeRefused):
+        asyncio.run(_launch(None, RUN_ID, tmp_path, resume=True, **_ledger_options()))
+    rows = list(read_rows(run_access.ledger_path(RUN_ID)))
+    (refused,) = [r for r in rows if r["event"] == "run.resume.refused"]
+    notices = [e.data for e in _folded(rows)[1] if e.type == "conversation" and e.data.kind == "notice"]
+    (notice,) = [n for n in notices if n.run == "refused"]
+    assert (notice.seq, notice.sender, notice.command) == (refused["sequence"], "run", None)
+    assert "".join(s.text for s in notice.text) == refused["summary"] and "Resume refused" in refused["summary"]
+
+
 #: Ledgers by their run lines (``("end", status)`` a ``run.end``; a ``status`` None writes none): a finished
 #: run; a refused resume of it; a stopped run resumed and still going, or ending again; a resume refused
 #: after its own preflight rows; a resume that died wiring, before its ``run.resume``; a launch refused before

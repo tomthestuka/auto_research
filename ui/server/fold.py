@@ -55,6 +55,8 @@ END_STATES = frozenset({"finished", "stopped", "failed"})
 RUN_START = "run.start"
 #: The line a resume records once it restored the run (``graph.router``); its own ``run.start`` repeats the launch.
 RUN_RESUME = "run.resume"
+#: The line a refused resume records (``graph.runtime``); its summary is the run's own words, "Resume refused: why".
+RUN_RESUME_REFUSED = "run.resume.refused"
 #: The lines that end the human's hold on a sent report without a reply to discuss (``graph.router``).
 REPORT_NOTICES = frozenset({"run.human.timeout", "run.human.unattended"})
 #: ``unit.end`` reasons the fold reads (``graph.runtime``).
@@ -533,6 +535,8 @@ class RunView:
             return touched
         if event == RUN_RESUME:
             return [self._entry(row, "run", sender="run", run="resumed", text=[])]
+        if event == RUN_RESUME_REFUSED:
+            return [self._entry(row, "notice", sender="run", run="refused", text=_plain(row.get("summary")))]
         if event == "hitl.command":
             command = _command(data)
             to = data.get("to") if command == STEER and isinstance(data.get("to"), str) else None
