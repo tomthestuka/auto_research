@@ -172,11 +172,22 @@ def test_h1_a_child_on_another_runtime_is_recorded_on_that_runtime(tmp_path, mon
     ])
     child_net.load([("write_report", {"content": report_content("worker", claim="The product holds two rows.")}),
                     ("turn_end", {"summary": "filed"})])
+    sessions: list[str] = []
+    session_runtime = drivers.session_runtime
+
+    def recording_factory(unit):
+        sessions.append(unit.agent_key)
+        return session_runtime(unit)
+
+    monkeypatch.setattr(drivers, "session_runtime", recording_factory)
     with mock.patch.dict(units_runtime.RUNTIMES, {"claude-agent-sdk": drivers.SESSION_FACTORY}):
         asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, topology=topology), timeout=300))
 
     assert not reviewer_net.errors and not child_net.errors
-    assert not child_net.script, "the child ran its turn, on the scripted runtime registered for claude-agent-sdk"
+    assert not child_net.script, "the child's model was called"
+    # Only ``driver_for``'s session branch asks the registered factory for a runtime: the child ran on the
+    # scripted runtime registered for claude-agent-sdk, not on our own loop over the same provider.
+    assert sessions == [CHILD], sessions
     spawned = _spawned(_ledger(tmp_path))
     assert [d.get("runtime") for d in spawned[CHILD]] == ["claude-agent-sdk"], spawned
     assert [d.get("runtime") for d in spawned["reviewer"]] == ["auto_research"], spawned

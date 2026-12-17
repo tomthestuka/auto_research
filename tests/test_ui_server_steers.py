@@ -95,3 +95,51 @@ def test_h5_only_the_humans_steers_are_listed_each_under_the_agent_it_was_sent_t
     control.add_steer("lead", "the human's answer", sender="human", kind="reply")
     control.add_steer("worker", "Use the 2-8 keV band.")
     assert _steers(path) == {"lead": [], "worker": [("Use the 2-8 keV band.", "queued", None, None)]}
+
+
+def test_h5_a_steer_put_before_its_agent_opens_is_attached_when_the_agent_opens(tmp_path):
+    """The fold keeps a steer outside its units: a steer put to an agent whose ``unit.spawn`` line has not come
+    (a re-opened seat, a put racing the open) reads queued on the agent from the line that opens it."""
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import read_rows
+    from auto_research.run_control import RunControl
+    from tests.test_ui_server_launch_nav import _fold
+
+    path = tmp_path / "monitor.jsonl"
+    monitor = RunMonitor(chatter=1, jsonl_path=path)
+    control = RunControl(ledger=monitor)
+    control.add_steer("lead", "Use the 2-8 keV band.")
+    view, _ = _fold(list(read_rows(path)))
+    assert not [e for e in view.snapshot() if e.type == "unit"]
+
+    asyncio.run(monitor.open_instance("lead", definition="analyst"))
+    assert _steers(path)["lead"] == [("Use the 2-8 keV band.", "queued", None, None)]
+
+
+def test_h5_a_parents_stop_clears_the_stopped_agents_steer_not_delivered_with_the_stops_reason(tmp_path):
+    """Through production's stop (``Spawner.stop`` of the oracle's run, called as the ``stop`` tool calls it): the
+    human's steer waiting in the librarian's inbox is cleared by the stop with its reason, and the fold reads it
+    not delivered, with that reason."""
+    from tests.invariants.drivers import open_run
+    from tests.test_subtree_stop import LIBRARIAN, _filed, _rows, _run
+    from tests.test_ui_server_launch_nav import _fold
+
+    async def go():
+        async with open_run(tmp_path, workers=1) as run:
+            async def stop(sent):
+                run.control.add_steer(LIBRARIAN, "Check the background.")
+                await run.spawner.stop("reviewer", LIBRARIAN, call="s1")
+                return _filed()[0]
+
+            turn = await run.turn("reviewer", [stop, _filed()[1]])
+            return turn, _rows(run)
+
+    turn, rows = _run(go())
+    assert turn.filed, turn.error
+    (cleared,) = [r["data"] for r in rows if r["event"] == "inbox.cleared" and r["data"].get("to") == LIBRARIAN
+                  and r["data"].get("msg_ids")]
+    assert cleared["reason"] == "stopped by reviewer", cleared
+    view, _ = _fold(rows)
+    (librarian,) = [e.data for e in view.snapshot() if e.type == "unit" and e.data.instance == LIBRARIAN]
+    assert [(s.text, s.state, s.reason) for s in librarian.steers] == [
+        ("Check the background.", "not_delivered", cleared["reason"])], librarian.steers
