@@ -397,3 +397,9 @@ periods, one clause per ruling; detail in git history.
   the web UI; a box keeps its colour, tint and (HTML) border style, the popover and legend name the class. Main's
   rulings: in the PDF the classes differ by colour alone (grey print does not separate them), accepted; ui/mockup
   stays the frozen design record with its letters.
+- 2026-12-17 — Module stage_retry merged (user ruling: each stage's failure retries within the stage):
+  `AuthoringSession.gate_stage`/`review_stage` on tenacity under `tool_author_stage_retries {retries: 2, wait_s: 10}`;
+  the co-lead and CI-infrastructure refunds, their settings and counters deleted (`COUNTERS` = submits_used,
+  debates_used); `pipeline.stage.retry` ledger line; a landing's re-gate and re-review use the stages and its
+  infrastructure and co-lead give-backs count (main's Q2); a restart's queued landing retries its gate and records a
+  counted give-back; the commit stage does not retry (main's Q1: it needs an idempotent landing first).

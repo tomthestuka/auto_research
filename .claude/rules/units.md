@@ -379,7 +379,12 @@ state under the data dir).
   co-lead each submission), every read recorded by version hash; the commit locks it, a link closing uncommitted locks
   it too, the commit receipt names the reviewed version; a `depends_on` link that did not commit is shown to the coder
   and co-lead as a fact (`spec1: not committed`; ruling 6, 2026-11-23), control flow unchanged. It returns a `commit`
-  receipt or an honest failure; a commit reloads the holder's registry, so it calls the new tool in the same turn
+  receipt or an honest failure; each stage of a submission retries its own passing infrastructure failure in place
+  (user ruling 2026-12-17; `tool_author_stage_retries`, tenacity): the CI pipeline again on the same tree, the review
+  as a fresh keyed turn of the same co-lead over the same tree, CI report and rebuttal, a landing's re-gate and
+  re-review likewise; a cause likely to recur is not retried; spent or recurring, the holder reads one failure naming
+  the stage and the submission counts; each retry a `pipeline.stage.retry` line; a commit (git) failure is not
+  retried; a commit reloads the holder's registry, so it calls the new tool in the same turn
   (row K7). Every executing unit runs on a **pinned toolkit view** (`sandbox/toolkit_view.py`: one read-only export per
   commit under the data dir, bound by the jail at the toolkit's own path, pinned by owner marks under a views lock,
   pruned at run end and for dead runs); its REPL and registry move to the new tip only at its next fresh turn, where a
@@ -395,7 +400,7 @@ state under the data dir).
   and each command in the changed package's environment, recorded `colead.shell_env {env, reason}` and named in its
   review turn's instructions, a change to `envs/` running in the default and judged by the CI pipeline), no network or web, a throwaway CI store per review
   turn for a tree with a store tool, no store keys; a shell or CI store that fails to start is the review's
-  infrastructure failure (no credit); a review in flight at a crash is re-run as a new keyed turn. A unit is told the
+  infrastructure failure, retried within the review stage; a review in flight at a crash is re-run as a new keyed turn. A unit is told the
   landings of the toolkits it runs and of its author target only; a holder's task catalogue lists its own toolkits and
   those its children and spawnable definitions run.
 - **The overseer** (user rulings 2026-11-30, 2026-12-05; `units/overseer.py`): in every run, no switch (row ON, option
