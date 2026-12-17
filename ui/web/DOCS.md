@@ -290,7 +290,7 @@ fetch at a time, none while the whole fetch is in flight, none for an update tha
 
 **`run/LinkPanel.tsx`** — `LinkPanel({runId, link, running, onOpenUnit})`, the content of the panel slot for `?link=<id>`
 (`RunPage` wraps it in a `FloatingPanel`, region `linkPanelLabel(link)` = "Link <n> <tool>"; an id the run does not
-hold reads "No coding link X in this run yet."). Header: label, status pill, spend, `withHarness(coder, runtime)` and toolkit (the Coder fact names the harness the same way). Tabs: **Brief**
+hold reads "No coding link X in this run yet."). Header: label, status pill, spend, `withHarness(coder, runtime)` and toolkit (the Coder fact names the harness the same way; with no coder, no harness). Tabs: **Brief**
 (`briefOf(holderSession, link)`: the item at `link.brief_index` of the `links` of the holder's `author_chain` call whose
 call id is `link.call` (as the server saw it filed); its science context, expected behaviour and observed issue; when no
 filing names the link or the session holds no such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
@@ -498,7 +498,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
 - `RunMap({run, units, selected, onSelect(id | null), asker, beside})`: `AgentMap` ("Team map", top to bottom) over
   `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
   sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
-  under its holder, its `parent`), sublabel `definition · withHarness(model, runtime)` (the card's tooltip; a link node's: `withHarness(coder, runtime) · toolkit`), status, `since`, cost,
+  under its holder, its `parent`), sublabel `withHarness(definition · model, runtime)` (the model absent at a starting seat: `withHarness(definition, runtime)`) (the card's tooltip; a link node's: `withHarness(coder, runtime) · toolkit`, the harness only beside a coder), status, `since`, cost,
   "stopped by X"; the overseer (kind `overseer`) a small chip at the map's top left, region "Overseer" (its
   `StatusDot`, name, cost, one button opening its session, `aria-pressed` when open; what it does on hover); the
   status legend (list "Status legend") with only the states the tree holds, each "<State> <count>"; a banner for a
@@ -931,3 +931,6 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   the two views differ). One layout: `AgentMap`'s `direction` prop, `layoutGraph`'s left-to-right branch and its
   test, the left and right handles and the left-to-right fit margins removed. A wide tree beside an open panel is
   drawn at the readable zoom with the selected agent in view and the rest a pan away (main's ruling).
+- 2026-12-16 — Review ui_harness FX: a starting seat's map hover keeps its harness when its spawn records no model
+  (`withHarness(definition · model, runtime)`); a link's header, Coder fact and map hover show the harness only beside
+  a coder; stale `test.fails` comments removed; Vitest cases for both.

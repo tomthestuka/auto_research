@@ -2,8 +2,7 @@
 // the agent harness is shown with the model string, labelled by that string's place, never as a row of its own: an
 // agent's Details "Model" row reads `provider · model id · harness`; the map's hover adds it after the member; a coding
 // link names its coder's harness after the coder in its header, its Coder row and its map hover. An old run that
-// recorded no harness shows the model string alone. `test.fails` is Vitest's strict expected failure: it fails the
-// suite once the row lands, so the marker comes off with the row.
+// recorded no harness shows the model string alone.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import type { LinkUpdate, UnitUpdate } from '@/types/api'
@@ -59,6 +58,15 @@ describe('row H3 — the harness beside the model string', () => {
     expect(treeOf([unit(null)]).nodes[0].sublabel).toBe('analyst · analyst/m')
   })
 
+  test('H3 a starting seat records no model: its hover still carries the harness (review ui_harness F2)', () => {
+    const seat = (runtime: string | null): UnitUpdate => ({
+      instance: 'reviewer', parent: null, kind: 'unit', definition: 'reviewer', model: null, runtime,
+      status: 'working', cost_usd: 0, can_steer: true,
+    })
+    expect(treeOf([seat('claude-agent-sdk')]).nodes[0].sublabel).toBe('reviewer · claude-agent-sdk')
+    expect(treeOf([seat(null)]).nodes[0].sublabel).toBe('reviewer')
+  })
+
   const LINK_ID = 'analyst_lead/c1#spec1'
   const LINK = {
     id: LINK_ID, holder: 'analyst_lead', number: 1, tool: 'band_totals', toolkit: 'research_toolkit',
@@ -71,6 +79,19 @@ describe('row H3 — the harness beside the model string', () => {
     expect(nodes.find((n) => n.id === linkNodeId(LINK_ID))?.sublabel).toBe('deepseek-flash · openai-codex · research_toolkit')
     const { nodes: old } = treeOf([], true, null, [{ ...LINK, runtime: null } as unknown as LinkUpdate])
     expect(old.find((n) => n.id === linkNodeId(LINK_ID))?.sublabel).toBe('deepseek-flash · research_toolkit')
+  })
+
+  test('H3 a link with no coder shows no harness in its hover or its panel (review ui_harness F6)', async () => {
+    const bare = { ...LINK, coder: null } as unknown as LinkUpdate
+    const { nodes } = treeOf([], true, null, [bare])
+    expect(nodes.find((n) => n.id === linkNodeId(LINK_ID))?.sublabel).toBe('research_toolkit')
+    server.use(http.get('*/api/runs/r-live/links/:link/activity', () => HttpResponse.json({ link: LINK_ID, entries: [] })))
+    const { conn } = await openRun('/runs/r-live?link=' + encodeURIComponent(LINK_ID))
+    conn.send('link', 300, bare)
+    const p = await screen.findByRole('region', { name: 'Link 1 band_totals' })
+    expect(within(p).getByTitle('Coder and toolkit')).toHaveTextContent(/^research_toolkit$/)
+    await waitFor(() => expect(fact(p, 'Toolkit')).toBe('research_toolkit'))
+    expect(fact(p, 'Coder')).toBeNull()
   })
 
   test('H3 a link\'s panel names its coder\'s harness in its header and its Coder row', async () => {

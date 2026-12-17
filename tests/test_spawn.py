@@ -298,7 +298,7 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     spawned = [r for r in rows if r["event"] == "unit.spawn" and r["actor"] == child]
     assert spawned and spawned[0]["data"] == {"instance": child, "definition": "analyst",
                                               "parent": "reviewer", "call": "c5_0",
-                                              "model": "analyst/openai_stand_in"}
+                                              "model": "analyst/openai_stand_in", "runtime": "auto_research"}
     assert [r["data"]["rule"] for r in rows if r["event"] == "spawn.refused"] == ["brief", "brief", "name", "name"]
     task = next(r for r in rows if r["event"] == "spawn.task")
     receipt = task["data"]["task_receipt"]
