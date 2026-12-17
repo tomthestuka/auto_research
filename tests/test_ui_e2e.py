@@ -220,8 +220,6 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
 
 
 
-@pytest.mark.xfail(strict=True, reason="rows H1, H3 and H4 of ui_harness: the run map reads top to bottom, and an "
-                                       "agent's Details name its harness with its model string")
 def test_the_run_map_reads_top_to_bottom_and_an_agents_details_name_its_harness(tmp_path, monkeypatch, browser):
     """Module ui_harness (``tmp_plan_module_ui_harness.md``) on the ``ui_watch`` run: the spawned ``ui_worker`` sits
     below the root that spawned it, as on the new-run map; with its panel open every node stays clear of it; its

@@ -64,8 +64,6 @@ def test_h2_a_links_harness_reads_from_its_coders_session_start_and_is_none_when
     assert link.runtime is None
 
 
-@pytest.mark.xfail(strict=True, reason="rows H1 and H2 of ui_harness: production records the coder's harness and "
-                                       "the fold reads it")
 def test_h1_h2_a_production_links_harness_is_its_coders_pipeline(tmp_path):
     """The approved chain production runs (the drivers' coder member on ``claude-agent-sdk``), folded: the link
     names that harness, and its co-lead unit the one it runs on."""
