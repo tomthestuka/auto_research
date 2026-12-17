@@ -146,7 +146,7 @@ import os
 import re
 import sys
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -318,7 +318,8 @@ _PRODUCT_CSV = (
 #: configured window (row T4, main's ruling 2). No cell waits on a person longer.
 _DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cooldown_s": 0,
                    "compaction_cold_min_tokens": 30_000, "max_briefs": 100,
-                   "restart_intensity": {"failures": 100, "window": 100}, "human_response_timeout_s": 5}
+                   "restart_intensity": {"failures": 100, "window": 100}, "human_response_timeout_s": 5,
+                   "tool_author_stage_retries": {"retries": 2, "wait_s": 0}}
 
 #: The tool the coding pipeline's scripted coder adds to ``demo_utils`` (:func:`coder_edit`), and the
 #: store record a request for it names as validation data (``{store, bucket, key, version_id}``).
@@ -2424,7 +2425,8 @@ class Chain:
 
 async def run_chain(tmp_path: Path, *, passing: bool = True, approved: bool | None = True,
                     colead: Sequence[Any] | None = None, submits: int | None = None,
-                    colead_members: Sequence[str] = ("openai",), holder: str = "lead") -> Chain:
+                    colead_members: Sequence[str] = ("openai",), holder: str = "lead",
+                    config: Mapping[str, Any] | None = None) -> Chain:
     """Run one coding link of the lead's pipeline (``pipeline=True``, submission cap one): a worker
     asks for :data:`NEW_TOOL`; the lead briefs it, submits, and files; the coder writes it
     (``passing=False``: its own test fails); the co-lead reviews what the gate passed (``approved``,
@@ -2432,11 +2434,12 @@ async def run_chain(tmp_path: Path, *, passing: bool = True, approved: bool | No
     one when the link commits, two otherwise, the second closing the link at the cap).
     ``colead_members``: the co-lead group's vendors (``Run``'s ``pipeline_colead``). ``holder``: the
     role whose seat holds the grant (``Run``'s ``holder``, row K6); another role than the lead opens the
-    chain itself in one turn of its own, unprompted, with no worker's request before it."""
+    chain itself in one turn of its own, unprompted, with no worker's request before it. ``config``: settings
+    over the run's (``orchestration.yaml``), the submission cap of one included."""
     from tests.fixtures.toolkit import git
 
     commits = passing and bool(approved)
-    async with open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1},
+    async with open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1, **(config or {})},
                         pipeline_colead=colead_members, holder=holder) as run:
         count = submits if submits is not None else (1 if commits else 2)
         scripts = dict(
