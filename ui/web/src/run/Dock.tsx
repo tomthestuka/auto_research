@@ -213,7 +213,8 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
     setInView(true)
     const target = openEntry.current
     if (!target) return
-    const observer = new IntersectionObserver(([seen]) => setInView(seen.isIntersecting), { root: scroller.current })
+    // one call may carry several records for the target, oldest first: the last is its view now
+    const observer = new IntersectionObserver((seen) => setInView(seen[seen.length - 1].isIntersecting), { root: scroller.current })
     observer.observe(target)
     return () => observer.disconnect()
   }, [answering?.seq])
@@ -355,7 +356,11 @@ export function Dock({ run, entries, units, onStop, onSteer, hint, onHint: setHi
           {answering && !inView && (
             <button
               type="button"
-              onClick={() => openEntry.current?.scrollIntoView({ block: 'nearest' })}
+              onClick={() => {
+                openEntry.current?.scrollIntoView({ block: 'nearest' })
+                // the chip goes once the entry shows: focus to the box, which answers it, the entry left where it was scrolled
+                box.current?.focus({ preventScroll: true })
+              }}
               className="mb-2 flex w-full items-center gap-1.5 rounded-lg border border-status-waiting/60 bg-status-waiting-bg px-2.5 py-1 text-left text-[12px] text-status-waiting-fg"
             >
               <MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0" />

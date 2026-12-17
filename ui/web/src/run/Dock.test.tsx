@@ -322,6 +322,8 @@ describe('row D — what waits for you stays in the thread', () => {
     const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
     await user.click(chip)
     expect(scrolled.mock.contexts.some((el) => (el as Element).contains(question) && !(el as Element).contains(reply))).toBe(true)
+    // the chip may go once the entry shows: keyboard focus lands in the box, not on the page's body
+    expect(await message()).toHaveFocus()
     act(() => setInView(true))
     await waitFor(() => expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument())
   })
@@ -340,12 +342,35 @@ describe('row D — what waits for you stays in the thread', () => {
     expect(within(conv).getAllByRole('link', { name: /Open/ })).toHaveLength(1)
   })
 
-  test('D7 nothing waiting: no chip, however the thread is scrolled (guard)', async () => {
-    // guard: the card's code drew no chip at all; this keeps the chip from showing with nothing open
+  test('D7 the chip goes when its question closes, though the thread stays scrolled (guard)', async () => {
+    // guard: the card's code drew no chip at all; this keeps the chip from outliving the entry it leads to
     const { conn } = await openRun('/runs/r-live')
-    conn.send('conversation', 300, { ...question, open: false })
+    const conv = await conversation()
+    const question = await within(conv).findByText(asked)
+    await waitFor(() => expect(observed().some((t) => t.contains(question))).toBe(true))
+    act(() => setInView(false))
+    await within(conv).findByRole('button', { name: 'reviewer asks · jump' })
+    conn.send('conversation', 300, { ...f.conversation[0], open: false })
     await answering('Type / for commands')
     act(() => setInView(false))
-    expect(within(await conversation()).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
+    expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
+  })
+
+  test('D8 a new open entry is watched alone and starts in view', async () => {
+    const { conn } = await openRun('/runs/r-live')
+    const conv = await conversation()
+    const first = await within(conv).findByText(asked)
+    await waitFor(() => expect(observed().some((t) => t.contains(first))).toBe(true))
+    act(() => setInView(false))
+    await within(conv).findByRole('button', { name: 'reviewer asks · jump' })
+    conn.send('conversation', 300, { ...f.conversation[0], open: false })
+    conn.send('conversation', 301, { ...f.conversation[0], seq: 12, query_id: 'q2', text: plain('Shall I stop the fit?') })
+    const second = await within(conv).findByText('Shall I stop the fit?')
+    await waitFor(() => expect(observed().some((t) => t.contains(second))).toBe(true))
+    expect(observed()).toHaveLength(1)
+    expect(observed()[0].contains(first)).toBe(false)
+    expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument()
+    act(() => setInView(false))
+    expect(await within(conv).findByRole('button', { name: 'reviewer asks · jump' })).toBeInTheDocument()
   })
 })
