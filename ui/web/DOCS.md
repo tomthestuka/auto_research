@@ -21,7 +21,7 @@ ui/web/
                         inline script: the CSP)
   public/theme-init.js  draws light or dark before first paint (copied to dist/ as is)
   vite.config.ts        React + Tailwind v4 plugins; the source-hash plugin (dist/source-hash.txt)
-  vitest.config.ts      jsdom, the test setup files (not part of the bundle)
+  vitest.config.ts      jsdom, the test setup files, a 15 s per-test limit (not part of the bundle)
   components.json       shadcn/ui CLI settings (new-york style, Tailwind v4, `@/` aliases)
   scripts/gen-types.mjs src/types/api.ts from the server's OpenAPI file (`npm run types`)
   dist/                 the built bundle, committed (running the UI needs no Node)
