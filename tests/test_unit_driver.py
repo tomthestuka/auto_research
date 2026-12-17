@@ -306,11 +306,7 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     assert not turn.filed
 
 
-@pytest.mark.parametrize("batch", [
-    pytest.param("door+native", marks=pytest.mark.xfail(
-        strict=True, reason="row D1: the scripted runtime settles by a count of yields")),
-    "native+door",
-], ids=["door-then-native", "native-then-door"])
+@pytest.mark.parametrize("batch", ["door+native", "native+door"], ids=["door-then-native", "native-then-door"])
 def test_no_request_after_a_spent_window_with_a_slow_driver(batch, tmp_path, monkeypatch):
     """As :func:`test_no_request_after_a_spent_window` with the driver slow over the window's last
     request (its first ledger line taking many loop passes, as on a loaded machine): the runtime
