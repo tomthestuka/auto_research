@@ -601,12 +601,17 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   call stamps a concurrent product of another unit too (over-flagging; only local stores today); a
   wrong stamp (a call that committed a good product and failed after it) stays until the human clears
   it (`clear-flag`); a clear is not undone by a retry of the same receipt's stamp (one row per (product,
-  flag, receipt)), only by a stamp from another receipt; a clear covers every receipt's stamp of that
+  generation, flag, receipt)), only by a stamp from another receipt or of another generation; a clear covers every receipt's stamp of that
   flag (the output and the event name them); a clear of `unverified` or `synthetic` does not reach
   readers that derive the flag from a failed state or a synthetic bucket (said in the output); receipts
   already minted keep what they carried, so within the run that minted them a descendant linked in-run
   still carries a flag cleared since; a flag carried from a non-catalog parent (a `$ref`) is stamped
-  on the product, so a clear upstream does not reach it; the runtime's admin role is the cluster's superuser and could
+  on the product, so a clear upstream does not reach it; the v4 upgrade gives a version-3 stamp the
+  generation its `stamp_flags` event was logged at, so a stamp that version 3 delayed past the next
+  call's retry lands on the retry's generation (over-flagging, once, at the upgrade); `unverified`
+  derived from a failed state reads the product's state now, not the generation the version came
+  from (a retired generation's readers carry its re-made generation's failure, and lose a failure a
+  re-made generation replaced); the runtime's admin role is the cluster's superuser and could
   still act as the human (it can set the human's password and then log in as it): the human login and
   the authenticated-login checks separate the record from the runtime's own acts, not the power.
 

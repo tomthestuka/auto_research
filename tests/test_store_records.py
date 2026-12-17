@@ -62,7 +62,8 @@ MANIFEST = {
                               "properties": {"src": RECORD, "aux": RECORD, "subject": {"kind": "setting"},
                                              "fail": {"kind": "setting", "default": False},
                                              "commit": {"kind": "setting", "default": True},
-                                             "give_up": {"kind": "setting", "default": False}}}},
+                                             "give_up": {"kind": "setting", "default": False},
+                                             "retry_in_call": {"kind": "setting", "default": False}}}},
     OPEN: {"module": "demo_utils.lib", "fn": "open_path", "description": "Open a file by path.",
            "args_schema": {"type": "object", "required": ["where"], "properties": {"where": {"kind": "path"}}}},
 }
@@ -189,6 +190,9 @@ class World:
             if args.get("give_up"):  # gives its claim up before storing anything (the archive answered 404)
                 conn.execute("SELECT catalog.fail(%s, %s)", (claim["recipe_hash"], "the archive answered 404"))
                 return {"exit_code": 1, "stdout": "", "stderr": "the archive answered 404"}
+            if args.get("retry_in_call"):  # gives its first claim up and retries in the same call
+                conn.execute("SELECT catalog.fail(%s, %s)", (claim["recipe_hash"], "the archive answered 404"))
+                claim = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]
             body = f"product of {args['subject']}".encode()
             folder = claim["recipe_hash"][:8] + (f".{claim['generation']}" if claim["generation"] > 1 else "")
             key = f"k/{args['subject']}/{folder}/out.dat"  # each production its own folder (storelib's layout)
@@ -200,7 +204,7 @@ class World:
             conn.execute("SELECT catalog.commit(%s, %s, %s, %s)", (claim["recipe_hash"], Jsonb([{
                 "store": "db", "bucket": "data", "key": key, "version_id": version, "sha256": sha(body),
                 "size": len(body)}]), "0" * 40, "fp"))
-        return {"exit_code": 1 if args.get("fail") else 0, "stdout": key}
+        return {"exit_code": 1 if args.get("fail") or args.get("retry_in_call") else 0, "stdout": key}
 
     def later_run(self, tmp_path, name="later"):
         """A later run reading the same store: a fresh receipt store (no in-run writer to link)."""
@@ -994,9 +998,17 @@ def test_s7_two_failed_generations_leave_the_third_that_committed_clean(world, t
 def test_an_orphan_adopted_at_its_failed_generation_still_carries_the_flag(world, tmp_path):
     """Guard (flag_generation): a production that stored its bytes and died before its commit is stamped
     ``failed`` through its claim, at that generation; the reconciler adopting the orphan records it at
-    the same generation (``adopt_orphan`` checks it), so a read of the adopted bytes carries the flag."""
+    the same generation (``adopt_orphan`` checks it), so a read of the adopted bytes carries the flag.
+    Generation 2 (review F2): the first production gave up outside any call, so nothing is stamped on
+    generation 1 and an adopted row recorded at any other generation would read clean."""
     import psycopg
+    from psycopg.types.json import Jsonb
 
+    recipe = {"kind": "k", "subject": "s7-orphan", "tool": PRODUCE, "algorithm_version": "1", "settings": {},
+              "inputs": []}
+    with psycopg.connect(world.credentials.dsn(), autocommit=True) as conn:  # an earlier attempt gave up
+        h = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]["recipe_hash"]
+        conn.execute("SELECT catalog.fail(%s, %s)", (h, "an earlier attempt"))
     _out, died = world.call(PRODUCE, {"subject": "s7-orphan", "commit": False})
     assert "failed" in died.flags
     (obj,) = died.writes
@@ -1010,12 +1022,22 @@ def test_an_orphan_adopted_at_its_failed_generation_still_carries_the_flag(world
         async with await psycopg.AsyncConnection.connect(world.reconciler.dsn(), autocommit=True) as conn:
             return await catalog.adopt_orphan(
                 conn, recipe_hash, [{**_record(obj), "sha256": sha(body), "size": len(body)}],
-                toolkit_commit="0" * 40, env_fingerprint="fp", producer=owner, reason="an orphan", generation=1)
+                toolkit_commit="0" * 40, env_fingerprint="fp", producer=owner, reason="an orphan", generation=2)
 
     assert asyncio.run(adopt())["status"] == "committed"
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [("failed", 2)]
     world.later_run(tmp_path)
     _out, reader = world.call(READ, {"src": _record(obj)})
     assert "failed" in reader.flags
+
+
+def test_a_call_that_gives_up_and_retries_stamps_both_generations_it_made(world):
+    """Review F2: one call's window holds two productions of one recipe (it gave the first up and
+    retried); the call failed, so its flag is stamped on each generation it made."""
+    _out, made = world.call(PRODUCE, {"subject": "s7-twice", "retry_in_call": True})
+    assert "failed" in made.flags
+    recipe_hash = _product_of(world, made.writes[0].key)
+    assert [(f["flag"], f["generation"]) for f in _flags_of(world, recipe_hash)] == [("failed", 1), ("failed", 2)]
 
 
 def _parent_made_again(world):
