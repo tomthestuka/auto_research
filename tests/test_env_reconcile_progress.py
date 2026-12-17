@@ -157,7 +157,6 @@ def test_the_commit_time_build_records_its_start_and_a_heartbeat(tmp_path, monke
     assert built["data"]["fresh"] == "missing"
 
 
-@pytest.mark.xfail(strict=True, reason="test_health T1: the build's state is set before its start is recorded")
 def test_no_heartbeat_names_a_build_before_its_start_is_recorded(tmp_path, monkeypatch):
     """A slow ledger on `env.build.start` (the record awaits before it lands) must not let a heartbeat
     name `ar-built` first: the start is recorded, then the state the heartbeat reads is set."""
