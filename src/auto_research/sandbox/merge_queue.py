@@ -47,13 +47,22 @@ SESSION_BRANCH_PREFIX = "ar"
 _LINK_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
 
+#: The give-backs that count the submission (main's ruling Q2, module stage_retry): a stage that already
+#: retried its passing infrastructure failure, or met one likely to recur.
+COUNTED_RETURNS = frozenset({"infrastructure", "colead"})
+
+
 class LandingReturned(RuntimeError):
     """The landing gave the change back to its session: ``reason`` ``conflict`` (the change does not
     apply onto the moved base), ``ci`` (the CI pipeline fails at the moved base), ``infrastructure``
-    (the CI pipeline could not judge it there, a cause outside the change), ``review`` (the
-    co-lead rejects the changed patch, or could not review it) or ``root`` (the root checkout is not
-    clean on the authoring branch). Nothing landed; the session refunds the submission and, with
-    ``coder_text``, hands the coder its next turn. The message is what the holder reads."""
+    (the CI pipeline could not judge it there, a cause outside the change, its gate stage's retries
+    spent or one likely to recur), ``colead`` (the co-lead could not review the changed patch: its
+    review stage's retries spent or a failure likely to recur), ``review`` (the co-lead rejects the
+    changed patch, or its re-review failed otherwise) or ``root`` (the root checkout is not clean on
+    the authoring branch). Nothing landed; the session refunds the submission except for
+    ``infrastructure`` and ``colead`` (:data:`COUNTED_RETURNS`, main's ruling Q2: the stage already
+    retried it) and, with ``coder_text``, hands the coder its next turn. The message is what the holder
+    reads."""
 
     def __init__(self, message: str, *, reason: str, coder_text: str = "", files: tuple[str, ...] = ()) -> None:
         super().__init__(message)
@@ -464,13 +473,17 @@ async def _land(session: Any, message: str, target: Any, root: Path, branch: str
                         "and your tool work, delete any .rej file once its hunk is applied, re-run pytest "
                         "until green, then stop."),
                 )
-            gate = await session.run_gate_step()
+            gate = await session.gate_stage()  # a passing infrastructure failure is run again in place
             if not gate.passed and gate.infrastructure:
+                from auto_research.sandbox.merge_flow import infrastructure_cause
+
                 raise LandingReturned(
                     f"the authoring branch of {target.name} moved to {head[:10]}; the change re-applied "
                     "cleanly, and the CI pipeline could not judge it there for a cause outside the change "
-                    f"({gate.reason or 'its infrastructure'}). Nothing landed and this submission is not "
-                    "counted; submit again", reason="infrastructure")
+                    f"({infrastructure_cause(gate) or gate.reason or 'its infrastructure'}"
+                    + ("; likely to recur until a human acts" if gate.infrastructure == "recurring"
+                       else ", on every attempt") + "). Nothing landed; this submission counts against your "
+                    "budget. Say so in your report if it recurs", reason="infrastructure")
             if not gate.passed:
                 from auto_research.sandbox.merge_flow import _gate_feedback_message
 
@@ -483,11 +496,21 @@ async def _land(session: Any, message: str, target: Any, root: Path, branch: str
             changed = await asyncio.to_thread(session.current_patch_id)
             if changed != session.reviewed_patch_id:
                 try:
-                    review = await session.run_review_step(gate)
+                    review = await session.review_stage(gate)  # a passing co-lead failure restarts the review
                 except Exception as exc:  # noqa: BLE001 — an account-wide failure is raised as it is
                     if getattr(exc, "account_wide", False):
                         raise
+                    from auto_research.sandbox.review import review_failure
+
                     session.last_review = None  # the approval was of the change at the old base
+                    failure = review_failure(exc)
+                    if failure is not None:
+                        raise LandingReturned(
+                            f"the change re-applied onto {head[:10]} differs from the one the co-lead approved, "
+                            f"and the co-lead review {failure.what}"
+                            + (", on every attempt" if failure.passing else ", likely to recur")
+                            + ". Nothing landed; this submission counts against your budget. Say so in your "
+                            "report if it recurs", reason="colead") from exc
                     raise LandingReturned(
                         f"the change re-applied onto {head[:10]} differs from the one the co-lead approved, "
                         f"and the co-lead could not review it again ({type(exc).__name__}: "

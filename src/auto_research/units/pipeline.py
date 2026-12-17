@@ -111,7 +111,7 @@ REOPEN_EVENT = "pipeline.link.reopen"
 #: brief would take (``spec<first>``), so a resume files the briefs again under the ids they were filed at.
 FILING_EVENT = "pipeline.chain.filing"
 #: The session counters a reopened link carries over.
-COUNTERS = ("submits_used", "debates_used", "colead_refunds", "infra_refunds")
+COUNTERS = ("submits_used", "debates_used")
 
 #: How a drive tool's call the run stopped in is answered when its holder had coding links open.
 INTERRUPTED_DRIVE = ("{tool} was interrupted when the run stopped at {time}. The coding links open then "
@@ -1938,7 +1938,8 @@ class Chain:
         session.reviewed_by = queued.get("member")
         session.reviewed_spec_sha = queued.get("brief_sha256") or (brief.sha256 if brief is not None else None)
         # The submission the run stopped in is charged now that it lands (a landing given back refunds it,
-        # ``AuthoringSession._returned``), so its refund never undercounts (review K8-3).
+        # ``AuthoringSession._returned``, except a spent or recurring gate or review stage, which counts it),
+        # so its refund never undercounts (review K8-3).
         session.submits_used = int(getattr(session, "submits_used", 0) or 0) + 1
         try:
             sha = await session.commit(review.commit_summary.strip() or session.tool_spec.proposed_tool_name)

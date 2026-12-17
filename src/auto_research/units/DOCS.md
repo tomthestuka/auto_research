@@ -839,7 +839,9 @@ same-turn call, the coders follow the toolkit).
   `pipeline.link.open` line names (`_restore_layout`), its recorded number, and its mark where its
   opening call is answered in the rebuilt conversation (`_opening_mark`). Its counters come from its
   last `pipeline.link.counts` line (`record_counts`, written after each submit and rebuttal returns; a
-  submission in flight at the kill is not charged, main's ruling Q1). Briefs filed and never opened
+  submission in flight at the kill is not charged, main's ruling Q1); the counters (`COUNTERS`) are
+  `submits_used` and `debates_used` (module stage_retry: a stage retries its passing failures within the call,
+  so no refund counters remain). Briefs filed and never opened
   wait again and every ready one opens. The holder learns each link's state in one runtime notice
   (`msg_id` `pipeline.restore/<turn>/<k>`); each restored link writes `pipeline.link.reopen {group,
   brief_id, toolkit, outcome, sha, counters}`; a drive tool's call the run stopped in is answered
@@ -2278,7 +2280,8 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
   (`Chain._open_colead`, `Chain._end_colead`). No REPL for the co-lead (decided, main told).
 - 2026-12-04 — Row C1-fix (main's rulings): a co-lead shell or CI store that does not start is the review
   turn's recorded failure (`units.colead.ShellStartFailed`), answered to the holder as `VerdictUnfiled` stop
-  `infrastructure` (`roles.VerdictUnfiled`; `react._colead_failure` refunds it as a vendor's transient stop),
+  `infrastructure` (`roles.VerdictUnfiled`; a passing failure as a vendor's transient stop is, retried within the
+  review stage since module stage_retry),
   never an error answered per shell call; a fault in the co-lead's own code still ends the holder's turn
   (2026-11-18). A stop completed at a resume leaves pipeline members out (`units.run.ledger_parents`, so
   `stopped_set`): no `unit.stop` for a co-lead; `Pipeline.close_stopped` ends each closed link's co-lead
@@ -2322,3 +2325,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Module colead_shell, stop join fix: `Chain._open` halts a late-registered session with the run's control (`AuthoringSession.halt(control)`); a submit whose gate the halt ends raises `CancelledError`, so `record_counts` writes nothing for it.
 - 2026-12-16 — Row R1 (module ui_launch_nav): `unit.turn.start` names its `runtime` (`units.runtime.runtime_name`, the name `driver_for` wires the driver from), so the agent map reads a unit's runtime from the record; additive, no `LEDGER_FORMAT` bump (every reader of the line reads named keys; `TurnRecord.start` keeps the whole dict).
 - 2026-12-17 — Row H1 (module ui_harness): the spawner's child opener and `open_link_colead` pass `runtime=runtime_name(unit)` to `open_instance`; every `unit.spawn` names the harness, at launch, spawn and resume.
+- 2026-12-17 — Module stage_retry, row SR1: `COUNTERS = ("submits_used", "debates_used")`; the refund counters `colead_refunds` and `infra_refunds` are gone (a stage retries its passing failure within the holder's call, `AuthoringSession.gate_stage` / `review_stage`).

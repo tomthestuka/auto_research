@@ -258,6 +258,41 @@ def bind_review(worktree: Path, base: str | None, target: Any = None) -> ReviewB
 # ----------------------------------------------------------------------------
 
 
+class ReviewFailure(NamedTuple):
+    """A co-lead review that ended in a model failure, as :func:`review_failure` classifies it."""
+
+    what: str  # how the review failed, as the holder reads it after "The co-lead review "
+    passing: bool  # a cause outside the change likely to pass: the review stage retries it
+    unfiled: bool  # the review turn ended without a filed verdict (``roles.VerdictUnfiled``)
+    cause: str  # the underlying error, ``<type>: <message>`` (300 characters at most)
+
+
+def review_failure(exc: BaseException) -> ReviewFailure | None:
+    """Classify a co-lead review's failure (``AuthoringSession.review_stage`` retries a passing one;
+    ``agents.react._colead_failure`` words it for the holder). ``None`` for anything but a
+    :class:`~auto_research.agents.roles.ModelCallFailed`, and for an account-wide one (ruling (c): the
+    account's, raised as it is).
+
+    Passing: a review turn that ended unfiled on a vendor's transient stop or on its shell or CI store
+    not starting (row C1-fix), or a model call whose cause is a transient provider error
+    (``models.retry.is_transient_provider_error``: overload, rate, an unreachable vendor). Likely to
+    recur: a refusal, a budget spent without filing, a model call that fails before the vendor, and a
+    call past its backstop (``AttemptTimeout``, user ruling 2026-12-02)."""
+    from auto_research.agents.roles import ModelCallFailed, VerdictUnfiled
+    from auto_research.models.providers._streaming import AttemptTimeout
+    from auto_research.models.retry import is_transient_provider_error
+
+    if not isinstance(exc, ModelCallFailed) or exc.account_wide:
+        return None
+    cause = f"{type(exc.cause).__name__}: {str(exc.cause)[:300]}"
+    if isinstance(exc, VerdictUnfiled):
+        return ReviewFailure(f"ended without a verdict: {exc.reason}",
+                             exc.stop in ("transient", "infrastructure"), True, cause)
+    return ReviewFailure(f"did not run: its vendor did not answer ({cause})",
+                         is_transient_provider_error(exc.cause, exc.provider)
+                         and not isinstance(exc.cause, AttemptTimeout), False, cause)
+
+
 class ReviewSetupError(RuntimeError):
     """The co-lead review could not be set up — a configuration fault (no co-lead role, no member
     decorrelated from the author, an injected co-lead sharing the author's provider, a web source

@@ -514,6 +514,8 @@ class _FakeSession:
         self.last_gate = self._gate
         return self._gate
 
+    gate_stage = run_gate_step  # its gate never reports an infrastructure failure: no stage retry to run
+
     async def run_review_step(self, gate, *, lead_rebuttal=None):
         review = (
             self._rebuttal_review
@@ -522,6 +524,8 @@ class _FakeSession:
         )
         self.last_review = review
         return review
+
+    review_stage = run_review_step  # its review never fails: no stage retry to run
 
     async def commit(self, message):
         self.committed_with = message

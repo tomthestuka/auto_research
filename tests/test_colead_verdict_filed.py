@@ -208,25 +208,6 @@ def test_a_review_out_of_rounds_is_the_coleads_failure(tmp_path, monkeypatch):
     assert raised.value.action == "review_tool" and not raised.value.account_wide
 
 
-def test_a_transient_stop_that_leaves_the_verdict_unfiled_is_refunded(tmp_path):
-    """A vendor ending the co-lead's response early (stop ``transient``) is the vendor's passing
-    failure, not the co-lead's: the lead is told so plainly and the submission is not counted
-    (``tool_author_colead_refunds``), so its next submission is reviewed and commits."""
-    from tests.invariants.drivers import review_script
-
-    colead = [ModelResponse(content="", stop="transient"), *review_script(True)]
-    chain = asyncio.run(run_chain(tmp_path, approved=True, submits=2, colead=colead))
-
-    assert chain.lead.error is None, chain.lead.error
-    first, second = chain.lead.results_named("submit_for_review")[:2]
-    assert first.is_error and (
-        "The co-lead review ended without a verdict: the co-lead's vendor ended its response early "
-        "(a transient stop) before it filed one. Nothing was committed, and this call is not counted "
-        "against your budget. Call submit_for_review again") in first.text, first.text
-    assert "COMMITTED" in second.text, second.text
-    assert len(chain.lead.commits()) == 1
-
-
 def test_a_write_after_an_accepted_turn_end_in_the_same_batch_is_not_run(tmp_path):
     """§2b, an accepted ``turn_end`` is final for its batch: the closest shape to the archived flip
     (a rejection filed, then an approval written after it) leaves the rejection as the verdict."""

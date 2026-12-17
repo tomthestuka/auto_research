@@ -68,6 +68,8 @@ from auto_research.toolkit_contract import ToolkitContract
 # Type aliases for the injectable hooks (stubs in step 2; real impls in steps 3/4).
 GateHook = Callable[[Path, ToolSpec], Awaitable[GateReport]]
 ReviewHook = Callable[[Path, ToolSpec, GateReport], Awaitable[ToolReviewVerdict]]
+#: The ledger line a submission's gate or review stage writes before it runs again (``AuthoringSession._stage``).
+STAGE_RETRY_EVENT = "pipeline.stage.retry"
 
 # ``HumanInputRequired`` and ``HumanHandler`` are the §9.8 raise-to-human types — now owned
 # by ``auto_research.hitl`` and re-exported here for back-compat (the author's ask_human
@@ -100,6 +102,20 @@ def _orchestration_config() -> dict:
 
 def _cap(key: str, default: int) -> int:
     return int(_orchestration_config().get(key, default))
+
+
+def stage_retries() -> tuple[int, float]:
+    """``tool_author_stage_retries`` (``orchestration.yaml``), read at the call: how many times a coding
+    link's gate or review stage runs again on a passing infrastructure failure, and the wait before the
+    first retry in seconds (doubling for each further one). Defaults 2 and 10."""
+    setting = _orchestration_config().get("tool_author_stage_retries") or {}
+    return int(setting.get("retries", 2)), float(setting.get("wait_s", 10))
+
+
+def infrastructure_cause(gate: GateReport) -> str:
+    """What kept the CI pipeline from judging the change (``GateReport.infrastructure``): the details of
+    its failing ``infrastructure.*`` checks."""
+    return "; ".join(c.detail for c in gate.layer_b if c.name.startswith("infrastructure.") and not c.passed)
 
 
 def _resolve_toolkit_root() -> Path:
@@ -1713,6 +1729,7 @@ class AuthoringSession:
     link_branch: str | None = None
     _ci_closed = False  # the coder's CI runs (run_ci), as __init__ sets them
     _halted = False  # the run's stop reached this session (:meth:`halt`)
+    _halt_event: asyncio.Event | None = None  # set by :meth:`halt`: a stage's retry wait ends there
     _ci_running = 0
     _coder_seen: tuple[str, str] | None = None
     #: The restored submission's state entry, when a prior attempt's work was put back (``__init__``).
@@ -1796,8 +1813,6 @@ class AuthoringSession:
         self.submits_used = 0
         self.debate_cap = debate_cap  # bounds respond_to_review (lead↔co-lead) turns
         self.debates_used = 0
-        self.colead_refunds = 0  # passing co-lead failures refunded so far (C3c, at most 3)
-        self.infra_refunds = 0  # passing CI-pipeline infrastructure failures refunded so far (S7 ruling B)
         self.last_gate: GateReport | None = None
         #: The changeset the co-lead's latest review saw (its files' identities); a commit must
         #: hold exactly it.
@@ -2437,6 +2452,88 @@ class AuthoringSession:
         await self._stop_gate.hold()
         raise asyncio.CancelledError("the run is stopping")  # a halt whose control requested no stop
 
+    async def gate_stage(self) -> GateReport:
+        """The gate stage of a submission (user ruling 2026-12-17): :meth:`run_gate_step`, run again on
+        the same tree while its report could not judge the change for a passing cause outside it
+        (``GateReport.infrastructure == "passing"``), up to ``tool_author_stage_retries``. Returns the
+        last report: passed, failing, ``"recurring"`` (never retried) or ``"passing"`` (retries spent).
+        Each retry is a ``pipeline.stage.retry`` line, written before its wait."""
+        from tenacity import retry_if_result
+
+        return await self._stage(
+            "gate", self.run_gate_step,
+            retry_if_result(lambda g: not g.passed and g.infrastructure == "passing"),
+            lambda state: infrastructure_cause(state.outcome.result()),
+            spent=lambda state: state.outcome.result(),
+        )
+
+    async def review_stage(self, gate: GateReport, *, lead_rebuttal: str | None = None) -> ToolReviewVerdict:
+        """The review stage of a submission (user ruling 2026-12-17): :meth:`run_review_step`, started
+        again as a fresh review turn over the same tree, the same ``gate`` report and, on a rebuttal, the
+        same ``lead_rebuttal`` and prior verdict, while the co-lead fails for a passing cause
+        (``review.review_failure``), up to ``tool_author_stage_retries``. Returns the verdict; raises the
+        last failure once the retries are spent, and anything else (an account-wide failure, an
+        unreadable tree, a fault of ours, a cancel) at once. A session the run's stop halted starts no
+        further review: its call ends as the stop's cancel ends it."""
+        from tenacity import retry_if_exception
+
+        from auto_research.sandbox.review import review_failure
+
+        tries = 0
+
+        async def review() -> ToolReviewVerdict:
+            nonlocal tries
+            tries += 1
+            if tries > 1 and self._halted:
+                stop = getattr(self, "_stop_gate", None)
+                if stop is not None:
+                    await stop.hold()
+                raise asyncio.CancelledError("the run is stopping")
+            return await self.run_review_step(gate, lead_rebuttal=lead_rebuttal)
+
+        def passing(exc: BaseException) -> bool:
+            failure = review_failure(exc)
+            return failure is not None and failure.passing
+
+        return await self._stage("review", review, retry_if_exception(passing),
+                                 lambda state: review_failure(state.outcome.exception()).what)
+
+    async def _stage(self, stage: str, attempt: Callable[[], Awaitable[Any]], retry: Any,
+                     cause: Callable[[Any], str], *, spent: Callable[[Any], Any] | None = None) -> Any:
+        """Run ``attempt`` under tenacity's ``AsyncRetrying`` (tenacity 9.1: ``stop_after_attempt``,
+        ``wait_exponential``, ``before_sleep``, ``sleep``, ``reraise``, ``retry_error_callback``; see
+        https://tenacity.readthedocs.io/en/latest/api.html): retried while ``retry`` says so, up to
+        ``tool_author_stage_retries``, the wait ``wait_s`` doubling per retry and ending at the run's stop
+        (:meth:`halt`). Before each wait one ``pipeline.stage.retry`` line names the stage, the attempt
+        that failed, its ``cause`` and the wait. Spent: ``spent`` of the last attempt, else its exception
+        re-raised. A ``CancelledError`` passes untouched (``retry`` never asks for it)."""
+        from tenacity import AsyncRetrying, stop_after_attempt, wait_exponential
+
+        retries, wait_s = stage_retries()
+
+        async def record(state: Any) -> None:
+            why = cause(state)
+            await _emit(self._monitor, STAGE_RETRY_EVENT, level=4,
+                        summary=f"{self.link}: the {stage} stage runs again ({why})",
+                        data={"toolkit": self.target.name, "link": self.link, "stage": stage,
+                              "attempt": state.attempt_number, "cause": why, "wait_s": state.upcoming_sleep})
+
+        retrying = AsyncRetrying(
+            stop=stop_after_attempt(retries + 1), wait=wait_exponential(multiplier=wait_s), retry=retry,
+            before_sleep=record, sleep=self._wait_unless_halted, reraise=True, retry_error_callback=spent)
+        return await retrying(attempt)
+
+    async def _wait_unless_halted(self, seconds: float) -> None:
+        """A stage's wait between attempts: ``seconds``, or until the run's stop halts the session."""
+        if self._halted or seconds <= 0:
+            return
+        if self._halt_event is None:
+            self._halt_event = asyncio.Event()
+        try:
+            await asyncio.wait_for(self._halt_event.wait(), seconds)
+        except TimeoutError:
+            pass
+
     @contextmanager
     def _runner(self):
         """A runner (``env_build.StoppableRunner``) the session's stop reaches: held among its CI runs'
@@ -2539,6 +2636,8 @@ class AuthoringSession:
         if self._halted:
             return
         self._halted = True
+        if self._halt_event is not None:
+            self._halt_event.set()  # a stage's retry wait ends at the halt (:meth:`_wait_unless_halted`)
         try:
             from auto_research.guard.stop import StopGate
 
@@ -2648,7 +2747,8 @@ class AuthoringSession:
         toolkit's lock, re-applying the change onto a moved base first, and fast-forwards the root
         checkout. A change the landing gives back (:class:`~auto_research.sandbox.merge_queue.LandingReturned`:
         a conflict, a failing CI pipeline or a changed patch the co-lead rejects at the new base)
-        refunds this submission and hands the coder its next turn, then raises for the holder to read.
+        refunds this submission (not one its gate or review stage gave back spent, :meth:`_returned`)
+        and hands the coder its next turn, then raises for the holder to read.
         A session built by hand on its own worktree commits on that worktree's branch alone."""
         manifest = self.last_gate.manifest if self.last_gate is not None else None
         if self._direct_branch is not None:
@@ -2769,10 +2869,16 @@ class AuthoringSession:
 
     async def _returned(self, exc: Any) -> None:
         """A change the merge queue gave back (``merge_queue.LandingReturned``): the submission is
-        refunded (a moved base is no fault of the coder's), a verdict over the old tree no longer
+        refunded (a moved base is no fault of the coder's), except when the landing's gate or review
+        stage gave it back with its retries spent or a failure likely to recur
+        (``merge_queue.COUNTED_RETURNS``, main's ruling Q2); a verdict over the old tree no longer
         stands, and the coder, given ``exc.coder_text``, starts its next turn on the tree as the
         landing left it."""
-        self.submits_used = max(0, self.submits_used - 1)
+        from auto_research.sandbox.merge_queue import COUNTED_RETURNS
+
+        counted = exc.reason in COUNTED_RETURNS
+        if not counted:
+            self.submits_used = max(0, self.submits_used - 1)
         if exc.reason in ("conflict", "ci"):
             self.last_review = None
             self._reviewed_manifest = None
@@ -2781,8 +2887,9 @@ class AuthoringSession:
             self.last_gate = None
         await _emit(
             self._monitor, "pipeline.land.returned", level=3,
-            summary=f"{self.link}: landing gave the change back ({exc.reason}); the submission is not counted",
-            data={"toolkit": self.target.name, "link": self.link, "reason": exc.reason,
+            summary=f"{self.link}: landing gave the change back ({exc.reason}); the submission is "
+                    + ("counted" if counted else "not counted"),
+            data={"toolkit": self.target.name, "link": self.link, "reason": exc.reason, "counted": counted,
                   "files": list(exc.files), "base": self._base_ref, "submits_used": self.submits_used},
         )
         if exc.coder_text:
