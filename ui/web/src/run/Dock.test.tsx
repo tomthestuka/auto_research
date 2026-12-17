@@ -15,7 +15,6 @@ import { renderAt } from '@/test/render'
 import { openConnections } from '@/test/stream'
 import { viewport } from '@/test/viewport'
 import { observed, setInView } from '@/test/intersection'
-import { xtest } from '@/test/xfail'
 
 const question = f.conversation[0]
 const report = f.conversation[1]
@@ -247,7 +246,7 @@ describe('row D — what waits for you stays in the thread', () => {
   const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING
   const asked = 'Which energy band should the fit use?'
 
-  xtest('D1 an open question stays in the thread, drawn once and marked waiting for you; nothing is pinned', async () => {
+  test('D1 an open question stays in the thread, drawn once and marked waiting for you; nothing is pinned', async () => {
     await openRun('/runs/r-live')
     const conv = await conversation()
     await within(conv).findByText(/now try 2-8 keV/)
@@ -257,7 +256,7 @@ describe('row D — what waits for you stays in the thread', () => {
     expect(conv).not.toHaveTextContent(/pinned above/)
   })
 
-  xtest('D2 the one box sits at the dock\'s foot under the thread, naming whom it answers; Enter answers by the query id', async () => {
+  test('D2 the one box sits at the dock\'s foot under the thread, naming whom it answers; Enter answers by the query id', async () => {
     const { user } = await openRun('/runs/r-live')
     const conv = await conversation()
     const last = await within(conv).findByText(/now try 2-8 keV/)
@@ -271,7 +270,7 @@ describe('row D — what waits for you stays in the thread', () => {
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'q1', text: 'Use 2-8 keV.' }))
   })
 
-  xtest('D3 a report awaiting the reply stays in the thread with its version and its one Open link; the box answers it', async () => {
+  test('D3 a report awaiting the reply stays in the thread with its version and its one Open link; the box answers it', async () => {
     const { conn, user } = await openRun('/runs/r-live')
     const conv = await conversation()
     conn.send('conversation', 300, { ...question, open: false })
@@ -287,7 +286,7 @@ describe('row D — what waits for you stays in the thread', () => {
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toEqual({ query_id: 'report-v1', text: 'done' }))
   })
 
-  xtest('D4 the box stays the one element while questions open and close: its focus and words stay', async () => {
+  test('D4 the box stays the one element while questions open and close: its focus and words stay', async () => {
     const { conn, user } = await openRun('/runs/r-live')
     const conv = await conversation()
     await within(conv).findByText(/now try 2-8 keV/)
@@ -308,7 +307,7 @@ describe('row D — what waits for you stays in the thread', () => {
     expect(box).toHaveValue('draft')
   })
 
-  xtest('D5 the open question scrolled out of view: a chip above the box names the asker and scrolls it back; in view, no chip', async () => {
+  test('D5 the open question scrolled out of view: a chip above the box names the asker and scrolls it back; in view, no chip', async () => {
     const { user } = await openRun('/runs/r-live')
     const conv = await conversation()
     const question = await within(conv).findByText(asked)
@@ -327,7 +326,7 @@ describe('row D — what waits for you stays in the thread', () => {
     await waitFor(() => expect(within(conv).queryByRole('button', { name: /jump/ })).not.toBeInTheDocument())
   })
 
-  xtest('D6 an open report scrolled out of view: the chip says it was filed; its Open link stays on its entry', async () => {
+  test('D6 an open report scrolled out of view: the chip says it was filed; its Open link stays on its entry', async () => {
     const { conn } = await openRun('/runs/r-live')
     const conv = await conversation()
     conn.send('conversation', 300, { ...question, open: false })
