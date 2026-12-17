@@ -21,6 +21,21 @@
         "title": "Activity",
         "type": "object"
       },
+      "AnnounceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "The human's words to every live agent of the team.",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "AnnounceBody",
+        "type": "object"
+      },
       "AnswerBody": {
         "additionalProperties": false,
         "properties": {
@@ -173,6 +188,7 @@
                 "enum": [
                   "status",
                   "steer",
+                  "announce",
                   "stop",
                   "help"
                 ],
@@ -1996,8 +2012,18 @@
       },
       "UnitSteer": {
         "additionalProperties": false,
-        "description": "One steer the human sent a unit, as its ledger lines record it (row H5 of ui_harness): ``inbox.put``\n(``from`` human, ``kind`` steer) queues it; ``inbox.shown`` naming its id delivers it; ``inbox.cleared``\nnaming it ends it undelivered; a ``requeued`` put queues it again.",
+        "description": "One message the human sent a unit, as its ledger lines record it (row H5 of ui_harness): a steer to it,\nor its copy of an announcement to the whole team (module announce). ``inbox.put`` (``from`` human, ``kind``\nsteer or announcement) queues it; ``inbox.shown`` naming its id delivers it; ``inbox.cleared`` naming it ends\nit undelivered; a ``requeued`` put queues it again.",
         "properties": {
+          "kind": {
+            "default": "steer",
+            "description": "`steer`: sent to this unit alone; `announcement`: this unit's copy of the human's words to the whole team.",
+            "enum": [
+              "steer",
+              "announcement"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "msg_id": {
             "description": "The inbox id its `inbox.put` recorded.",
             "title": "Msg Id",
@@ -2615,6 +2641,106 @@
           }
         },
         "summary": "Run Summary"
+      }
+    },
+    "/api/runs/{run_id}/announce": {
+      "post": {
+        "description": "The human's words to the whole team (production's ``/announce``): every live agent reads them at its\nnext step (the user's ruling 2026-12-17).",
+        "operationId": "announce_api_runs__run_id__announce_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnounceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run took the call; its words."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refused"
+                }
+              }
+            },
+            "description": "No such run (no ledger under this id)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run refused the call, or it is not running; its words or ours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's own fault while taking the call; its words."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run's socket broke off or answered with no {ok, text}."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReply"
+                }
+              }
+            },
+            "description": "The run did not answer within 300 s; it may still act."
+          }
+        },
+        "summary": "Announce"
       }
     },
     "/api/runs/{run_id}/answer": {
