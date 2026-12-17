@@ -14,7 +14,12 @@ Usage, from the checkout whose UI to shoot (its ``ui/web/dist`` is served):
     PYTHONPATH=<checkout>/src:<checkout> python scripts/ui_look.py <label> [--out DIR]
 
 Writes ``<out>/<width>/<NN-name>-<theme>.png`` and ``<out>/notes.md``; ``<out>`` defaults to
-``logs/dev/ui-look/<label>-<UTC stamp>/`` of the checkout. Needs Playwright's Chromium (or ``$CHROMIUM``)."""
+``logs/dev/ui-look/<label>-<UTC stamp>/`` of the checkout. Needs Playwright's Chromium (or ``$CHROMIUM``).
+
+``--run RUN_ID`` shoots a run of the configured runtime instead (a finished one: the server only reads its record),
+served by production's UI app alone (``site(None)``), at 1440 by 900 and scale 2, light and dark:
+``30-run-<agent>`` with ``--agent``'s panel open and ``31-run-link<N>-<tab>`` with link ``--link``'s panel open
+at its tab ``--tab`` (default ``Review``)."""
 
 from __future__ import annotations
 
@@ -207,10 +212,53 @@ def hold_team(s: Shooter, browser, root: Path) -> None:
         mp.undo()
 
 
+def finished_run(s: Shooter, browser, run_id: str, agent: str | None, link: str | None, tab: str) -> None:
+    """A run of the configured runtime as production's UI serves it: an agent's panel, a link's panel at ``tab``."""
+    from tests.ui_e2e import site
+
+    with site(None) as ui:
+        context = browser.new_context(base_url=ui.url, viewport={"width": 1440, "height": 900}, device_scale_factor=2)
+        page = context.new_page()
+        page.goto(f"/auth?token={ui.token}")
+
+        def shoot(name: str) -> None:
+            page.evaluate("() => document.activeElement && document.activeElement.blur()")
+            for theme in THEMES:
+                page.evaluate(SET_THEME, theme)
+                page.wait_for_timeout(450)
+                page.screenshot(path=str(s.out / "1440" / f"{name}-{theme}.png"))
+            page.evaluate(SET_THEME, "light")
+            s.notes.append(f"- {name}: shot")
+
+        def open_node(name: str) -> None:
+            page.goto(f"/runs/{run_id}")
+            node = _node(page, name)
+            node.wait_for(timeout=30_000)
+            node.evaluate("e => e.click()")  # a node outside the fitted view is clicked where it is
+            page.wait_for_timeout(2_500)  # the map sets its view for the open panel
+
+        if agent:
+            s.step(f"30-run-{agent}", lambda: (open_node(agent), shoot(f"30-run-{agent}")))
+        if link:
+            def link_panel() -> None:
+                open_node(f"link {link}")
+                panel = page.get_by_role("region", name=re.compile(rf"^Link {link}\b"))
+                panel.get_by_role("tab", name=tab).click(timeout=5_000)
+                page.wait_for_timeout(1_500)
+                shoot(f"31-run-link{link}-{tab.lower()}")
+
+            s.step(f"31-run-link{link}", link_panel)
+        context.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("label")
     parser.add_argument("--out")
+    parser.add_argument("--run", help="a run of the configured runtime to shoot instead of the scripted teams")
+    parser.add_argument("--agent", help="with --run: the agent whose panel to open")
+    parser.add_argument("--link", help="with --run: the coding link (its number) whose panel to open")
+    parser.add_argument("--tab", default="Review", help="with --link: the link panel's tab (Brief, Coder, CI, Review, Commit)")
     args = parser.parse_args()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     checkout = Path(__file__).resolve().parents[1]
@@ -223,8 +271,12 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="ui_look_") as tmp, sync_playwright() as playwright:
         browser = _browser(playwright)
         try:
-            for run in (watch_team, hold_team):
-                shooter.step(run.__name__, lambda run=run: run(shooter, browser, Path(tmp)))
+            if args.run:
+                shooter.step("finished_run", lambda: finished_run(shooter, browser, args.run, args.agent, args.link,
+                                                                  args.tab))
+            else:
+                for run in (watch_team, hold_team):
+                    shooter.step(run.__name__, lambda run=run: run(shooter, browser, Path(tmp)))
         finally:
             browser.close()
     (out / "notes.md").write_text(
