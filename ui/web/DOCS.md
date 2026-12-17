@@ -141,18 +141,22 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   (`Segments.forgery.test.tsx`). Code blocks are drawn as plain `<pre><code>` (streamdown's own block keeps only
   its text). A segment is a box when its `type` is `box` (or, its defaulted `type` left out, it has a handle);
   any other is plain text (`isBox`).
-- **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (`TB`, the new-run map) or left to right
-  (`LR`, the run's tree), from the nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
+- **The map** (`AgentMap`) lays nodes out with dagre, top to bottom (each child below its parent, its edge leaving
+  the parent's bottom and entering the child's top; the new-run map and the run's map alike, one layout), from the
+  nodes and edges alone (no stored positions, ruling round 3 (d)); nodes are
   not draggable, the view fits the graph and refits when nodes come or go, the pane resizes (a window resize, a panel
   opening beside the map, its handle dragged) or a panel opens or closes; a dot grid and floating zoom controls as the mockup; the fit keeps a margin around the graph
-  (`FIT_MARGIN`: the mockup's 40px top to bottom and 32px left to right, widened on the sides the overlays hold).
+  (`FIT_MARGIN`: top 72, bottom 40, sides 40 px, the mockup's 40 widened on top for the overlays there: the design's
+  legend and overseer note, the run's overseer chip and banner; the run's one-line status legend at the bottom left
+  fits in the 40).
   **Room beside a panel** (main's finding on the look shots, 2026-12-08, replacing row C's `fitPadding`; since row P1 the
   panel is a pane, so the map's own pane is the narrower one): `AgentMap`'s `beside` (both maps pass whether a panel is
   open **and the window is `xl` wide**: below `xl` the panel stands in the dock's place and the map's pane does not narrow;
   the section shows it as `data-beside`) and `panelView` set the view: the whole graph in the pane, at most zoom 1, when it reads there (`READABLE_ZOOM`
   0.8); else at 0.8 with the selected node in the pane and no empty band beside the graph, the rest a pan away. While a
   panel is open the sidebar folds to its rail (`useSidebarChoice.folded`, never kept; the person may open it again), so
-  at 1440px a two-column run tree fits whole beside the panel. Below `xl` the panel stands in the dock's place and the
+  at 1440px a run tree two cards wide fits whole beside the panel (three side by side are 541px at 0.8, wider than the
+  map's 472px room there: drawn at 0.8, the selected agent in view). Below `xl` the panel stands in the dock's place and the
   map keeps its width. The view is set again when the panel opens or closes, the pane resizes, nodes come or go, or (a panel open) the selection moves, so a zoom
   the person set is replaced then. A node is a `StatusNode`. **A run's unit** (a node with a status; module ui_attention row
   C) is a compact card, `RUN_NODE_SIZE` 196×60: its definition's icon, label and cost; the status stripe, the
@@ -317,7 +321,7 @@ setOpen(open)}` (null: nothing chosen; `setOpen` keeps the choice), `readSidebar
 `SidebarMenuItem`, `SidebarMenuButton` (`tooltip` shown on the rail only), `useSidebar`;
 `SignInPage`; `ErrorBoundary({children, resetKey?})` (a new `resetKey` clears the error without a remount).
 
-**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id | null), label, direction?: TB | LR, live?, children?,
+**`map/`** — `AgentMap({nodes, edges, selected?, onSelect(id | null), label, live?, children?,
 beside?})` (`live` false: a working node does not pulse, as for a run no longer running; `beside` a panel stands in the
 pane next to the map, default false; `onSelect(null)`: the selected node clicked again, or the empty pane clicked while
 one is selected: the page closes its panel, row N2); `panelView({pane, beside, margin, graph, focus?})` (the view beside a panel, above),
@@ -491,7 +495,7 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   a text that is no command ("/", "/tmp/x") reads "<text> is not a command." with the commands, never silently.
   Search keywords: Ask status `/status`, Stop run `/stop`, Steer `/steer`, a report `report.html`, an agent its
   definition.
-- `RunMap({run, units, selected, onSelect(id | null), asker, beside})`: `AgentMap direction="LR"` ("Team map") over
+- `RunMap({run, units, selected, onSelect(id | null), asker, beside})`: `AgentMap` ("Team map", top to bottom) over
   `treeOf(units, attended, asker)` (the top unit marked root when a person attends; the unit named `asker`, the
   sender of `openQuery` while the run runs, marked `attention`): units of kind `unit` and `colead` (a co-lead
   under its holder, its `parent`), sublabel `definition · model` (the card's tooltip), status, `since`, cost,
@@ -919,3 +923,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   run to confirm.", empty coder and CI panels, the overseer tooltip, seat help lines and caps, the launch toasts,
   "Select a seat to edit it"); a refused resume ends "Resuming…" on the notice's `refused` mark, not on its words.
   Types regenerated.
+- 2026-12-16 — Row H4 of ui_harness: the run's map lays out top to bottom like the new-run map (the user asked why
+  the two views differ). One layout: `AgentMap`'s `direction` prop, `layoutGraph`'s left-to-right branch and its
+  test, the left and right handles and the left-to-right fit margins removed. A wide tree beside an open panel is
+  drawn at the readable zoom with the selected agent in view and the rest a pan away (main's ruling).
