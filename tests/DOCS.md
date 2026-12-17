@@ -238,3 +238,8 @@ lock another session holds; its backend terminated while it waits). `test_store_
   passes; `test_unit_driver`'s `_Prompt` takes that wait. A driver slow over a request had let a door result arrive
   before the driver knew the request's calls (`test_no_request_after_a_spent_window[door-then-native]`, 1 in 48);
   `test_no_request_after_a_spent_window_with_a_slow_driver` reproduces it.
+- 2026-12-17 — Module test_health row T2: the door-script runtime (`doubles.DoorScriptRuntime`, used by
+  `test_harness_driven`) steps on, after its request latency (50 passes), only once its queue is empty and the
+  driver is back waiting in `next_event`, as row D1 did for `ScriptedRuntime`; the eager runtime still steps on at
+  once. A driver slow over a request had left the door running requests past the spent window;
+  `test_a_slow_driver_still_ends_the_turn_at_the_spent_window` lost its strict marker.
