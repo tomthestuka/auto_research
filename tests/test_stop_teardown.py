@@ -454,7 +454,7 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
     closed: list[str] = []
 
     class Session:
-        def halt(self):  # the stop's halt (``AuthoringSession.halt``): its close stays with the cleanup
+        def halt(self, _control):  # the stop's halt (``AuthoringSession.halt``): its close stays with the cleanup
             closed.append("halt")
 
         async def aclose(self):

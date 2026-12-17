@@ -1266,7 +1266,7 @@ class Chain:
         # A stop requested while it connected found it unregistered: halted here, its coder told nothing.
         ending = _run_ending(control)
         if ending and hasattr(session, "halt"):
-            session.halt()
+            session.halt(control)
         if self.pool is not None:
             self.pool.sessions[name] = session
         # Where this link's OPENING CALL will be answered. The loop appends the assistant

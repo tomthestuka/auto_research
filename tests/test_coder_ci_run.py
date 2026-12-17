@@ -713,8 +713,11 @@ def test_after_a_halt_the_coders_tools_that_start_work_run_nothing(tmp_path, mon
     handler = server["instance"].request_handlers[types.CallToolRequest]
 
     async def main() -> dict[str, str]:  # one loop, as a run's: the halt, the coder's calls, the close
-        session.halt()
-        session.halt()  # idempotent
+        from auto_research.run_control import RunControl
+
+        control = RunControl()
+        session.halt(control)
+        session.halt(control)  # idempotent
         texts = {}
         for name, args in arguments.items():
             result = await handler(types.CallToolRequest(
@@ -730,9 +733,13 @@ def test_after_a_halt_the_coders_tools_that_start_work_run_nothing(tmp_path, mon
 
 @pytest.mark.slow
 def test_a_halt_ends_a_gate_under_way_and_records_no_verdict(make_toolkit, brief_store, tmp_path, monkeypatch):
-    """A gate under way when its session halts (the run's stop, ``AuthoringSession.halt``): its pytest is
-    killed and the gate ends within a bound, recording ``gate.stopped`` and no verdict (no ``gate.result``
-    after the halt), its report failing; the session's default gate is production's ``gate.run_gate``."""
+    """A gate under way when the run's stop halts its session (``RunControl.request_stop`` →
+    ``AuthoringSession.halt``): its pytest is killed and the gate ends within a bound, recording
+    ``gate.stopped`` and no verdict (no ``gate.result`` after the halt), its report failing on
+    ``last_gate``, the call ending cancelled as the stop's cancel ends it; the session's default gate is
+    production's ``gate.run_gate``."""
+    from auto_research.run_control import RunControl
+
     import uuid
 
     from tests.fixtures import toolkit as fixture
@@ -752,13 +759,17 @@ def test_a_halt_ends_a_gate_under_way_and_records_no_verdict(make_toolkit, brief
         seen = _pytest_running(probe)
         at = len(recorder.events)
         started = time.monotonic()
-        session.halt()
-        report = await asyncio.wait_for(gate, 60)  # a hang guard
+        control = RunControl()
+        control.authoring_sessions["analyst_lead/link1"] = session
+        control.request_stop("human /stop")
+        await asyncio.wait({gate}, timeout=60)  # a hang guard
         took = time.monotonic() - started
+        cancelled = gate.cancelled()
         await session.aclose()
-        return seen, report, recorder.events[at:], took
+        return seen, session.last_gate, recorder.events[at:], took, cancelled
 
-    seen, report, after, took = asyncio.run(main())
+    seen, report, after, took, cancelled = asyncio.run(main())
+    assert cancelled, "the gate's call was answered instead of ending as the stop's cancel ends it"
     assert seen, "the gate's pytest was never seen running"
     assert not _pytest_running(probe), "the gate's pytest outlived the halt"
     assert took < 20, took
@@ -834,6 +845,7 @@ def test_a_halt_while_run_ci_reads_the_brief_starts_no_run(tmp_path, monkeypatch
     """The session halts while ``run_ci`` records its read of the brief (its one await before a run
     starts): the call answers not run and records neither ``coder.ci.start`` nor a result."""
     from auto_research.agents.react import BriefReport
+    from auto_research.run_control import RunControl
 
     state = _fake_tests_job(monkeypatch, lambda _n, _r: _run(passed=True))
     holder: dict = {}
@@ -842,7 +854,7 @@ def test_a_halt_while_run_ci_reads_the_brief_starts_no_run(tmp_path, monkeypatch
         async def record(self, team, event, **kw):
             await super().record(team, event, **kw)
             if event == "coder.toolspec.read":
-                holder["session"].halt()
+                holder["session"].halt(RunControl())
 
     recorder = HaltingMonitor()
     session, _ = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
@@ -857,3 +869,76 @@ def test_a_halt_while_run_ci_reads_the_brief_starts_no_run(tmp_path, monkeypatch
     text = asyncio.run(main())
     assert text == "run_ci was not run: the run is stopping.", text
     assert [e for e, _ in recorder.events if e.startswith("coder.ci.")] == [] and state["calls"] == []
+
+
+def test_a_stop_during_a_submits_gate_ends_the_leads_call_uncharged(tmp_path, monkeypatch):
+    """§9.7 Resume ("a submission in flight is not charged") at the run's stop: the human's ``/stop``
+    (production's command) lands while the lead's ``submit_for_review`` (production's drive tool,
+    ``units.pipeline.session_tools``) has its gate under way. The halt stops the gate (``gate.stopped``,
+    no ``gate.result``), and the lead's call ends as the stop's cancel ends it: it holds at the run's stop
+    until the stop's steps end, then the run task's cancel lands. It is not answered (no "CI PIPELINE
+    FAILED"), no ``pipeline.link.counts`` is written and the submission is not counted. The gate stands in
+    for the CI pipeline's runs, which a halt stops (``CiStopped``); the stop's step is held on an event, as
+    in ``tests/test_stop_gate.py``; the bounds below are hang guards only."""
+    from auto_research.sandbox.gate import CiStopped
+    from auto_research.units.pipeline import COUNTS_EVENT, session_tools
+    from tests.invariants.drivers import open_run
+
+    holder: dict = {}
+
+    async def gate_until_stopped(_worktree, _spec):
+        holder["gate"].set()
+        while not holder["session"]._halted:
+            await asyncio.sleep(0.01)
+        raise CiStopped("the CI pipeline's runs were stopped")
+
+    recorder = _Recorder()
+    session, _ = _session(tmp_path, monkeypatch, run_gate=gate_until_stopped, monitor=recorder)
+    holder["session"] = session
+    submit = next(run for tool, run in session_tools(lambda: session) if tool["name"] == "submit_for_review")
+
+    async def go():
+        holder["gate"] = asyncio.Event()
+        async with open_run(tmp_path / "run") as run:
+            run.control.authoring_sessions["analyst_lead/link1"] = session
+            release = asyncio.Event()
+
+            async def held_step():
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            seen: dict = {}
+
+            async def stop_at_the_gate():
+                async with asyncio.timeout(30):
+                    await holder["gate"].wait()
+                    await run.command("/stop")
+                    while not any(event == "gate.stopped" for event, _ in recorder.events):
+                        await asyncio.sleep(0.01)
+                    await asyncio.sleep(0.1)  # the call, still held at the stop while its step runs
+                seen["held"] = "ended" not in holder  # the call still holds while the stop's step runs
+                release.set()
+
+            watcher = asyncio.ensure_future(stop_at_the_gate())
+            answered = None
+            try:
+                answered = await submit({})
+                holder["ended"] = True
+                await asyncio.sleep(30)  # an answered call: the stop's cancel still lands in the run task
+            except asyncio.CancelledError:
+                holder["ended"] = True
+            try:
+                await watcher
+            except asyncio.CancelledError:  # the stop's cancel, landing after a call that did not hold
+                pass
+            run.control.authoring_sessions.pop("analyst_lead/link1", None)
+            await session.aclose()
+            return answered, seen
+
+    answered, seen = asyncio.run(go())
+    events = [event for event, _ in recorder.events]
+    assert answered is None, answered.text
+    assert seen["held"], "the call ended before the stop's steps did"
+    assert COUNTS_EVENT not in events, events
+    assert session.submits_used == 0, session.submits_used
+    assert "gate.stopped" in events and "gate.result" not in events, events

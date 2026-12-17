@@ -1900,7 +1900,7 @@ with no overseer seat, gate or line.
   `CODER_ARG`; row K8: `Chain.restore(rows, actor, turn)` and its helpers (`_refile`, `_restore_link`,
   `_reopen_of`, `_restore_layout`, `_opening_mark`, `_land_again`, `_close_restored`,
   `_fail_restored`, `_open_state`), `Chain._open(..., reopen=, drive=, number=, mark=)` returning the
-  session (a run ending when it registers, a stop requested while it connected: halted, `AuthoringSession.halt`,
+  session (a run ending when it registers, a stop requested while it connected: halted, `AuthoringSession.halt(control)`,
   and its coder handed nothing), `stopped_links`, `filed_chains`, `filed_chain_calls`, `record_counts(session)`, `COUNTS_EVENT`
   (`pipeline.link.counts`), `REOPEN_EVENT` (`pipeline.link.reopen`), `FILING_EVENT`
   (`pipeline.chain.filing {call, first}`, written before each `author_chain` runs), `COUNTERS`,
@@ -2319,3 +2319,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Module colead_shell, review fix F3: a review stopped while its CI store starts waits for the build thread (`_ReviewShell._made`) before the store stops, so no store server or folder outlives it.
 - 2026-12-16 — Module colead_shell, review fix F5 (main's ruling): the review shell's environment is no silent fallback: `colead.shell_env {env, reason}` on the ledger and one line of the review turn's instructions name where its commands run and why (`AnalystColeadAgent.shell_env`).
 - 2026-12-16 — Module colead_shell, review of ST2: `Chain._open` halts a session registered while the run is ending and starts no drive (a stop requested during its connect).
+- 2026-12-16 — Module colead_shell, stop join fix: `Chain._open` halts a late-registered session with the run's control (`AuthoringSession.halt(control)`); a submit whose gate the halt ends raises `CancelledError`, so `record_counts` writes nothing for it.

@@ -307,7 +307,7 @@ Async-first throughout ([CLAUDE.md §10](../../.claude/rules/testing.md#10-tech-
   `WAKING_KINDS` (`message`, `reply`, `steer`, `report`, `answer`, `alert`: a runtime notice that wakes, rendered
   `[Notice]`, row 6a A) are the kinds a seat is resumed to read (D5;
   `agents/DOCS.md` `TurnOutcome`, `hitl/DOCS.md` `wake`). `request_stop` (and `fail`, setting `fatal`)
-  halts every open coding session before any await (`authoring_sessions`, each `AuthoringSession.halt()`:
+  halts every open coding session before any await (`authoring_sessions`, each `AuthoringSession.halt(self)`, a gate it stops ending its call as the stop's cancel does:
   its CI runs stopped, its coder interrupted and sent nothing new; its close stays with the stop's
   cleanup, step 3). `fail(exc)` (ruling D6) ends the run with
   a failure raised in a channel task nobody awaits: it sets `fatal` and cancels the registered run
@@ -668,3 +668,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-15 — Re-review H1: `data_needs(paths=, marks=)`, the sets one CI run's files name on the tests it
   selects (`_unselected_marks`, `_py_files`).
 - 2026-12-16 — Module colead_shell, row ST2: `RunControl.request_stop` and `fail` halt every open coding session at the request (`AuthoringSession.halt`), so from the stop nothing new starts in the coding pipeline.
+- 2026-12-16 — Module colead_shell, stop join fix: `request_stop` and `fail` pass the run's control to each session's halt (`AuthoringSession.halt(control)`), at whose stop a gate the halt ends holds.

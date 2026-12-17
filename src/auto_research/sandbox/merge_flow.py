@@ -38,7 +38,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, NoReturn
 
 
 from auto_research.config_paths import load_yaml, orchestration_yaml
@@ -2331,9 +2331,10 @@ class AuthoringSession:
         never argue it.
 
         A halted session (:meth:`halt`, the run's stop) runs no gate, and a gate its halt stops ends
-        with no verdict: either way the report fails (``reason`` "the run is stopping"), ``last_gate``
-        holds it, ``gate.stopped`` is recorded, and neither ``gate.result`` nor the submission's
-        checkpoint record is written."""
+        with no verdict: either way ``last_gate`` holds a failing report (``reason`` "the run is
+        stopping"), ``gate.stopped`` is recorded, neither ``gate.result`` nor the submission's
+        checkpoint record is written, and the call ends as the stop's cancel ends it (``CancelledError``,
+        :meth:`_gate_stopped`), so the caller answers nothing and charges nothing."""
         if self._halted:
             return await self._gate_stopped()
         await _emit(self._monitor, "gate.start", level=5, summary="deterministic gate running")
@@ -2417,13 +2418,18 @@ class AuthoringSession:
             )
         return g
 
-    async def _gate_stopped(self) -> GateReport:
-        """The gate a halt stopped, or did not let start (:meth:`run_gate_step`): a failing report, no verdict."""
+    async def _gate_stopped(self) -> NoReturn:
+        """The gate a halt stopped, or did not let start (:meth:`run_gate_step`): a failing report on
+        ``last_gate``, no verdict, then the caller's call ends as the stop's cancel ends it: it holds at
+        the run's stop (``guard.stop.StopGate.hold``: the stop's steps end, then the run task's cancel
+        lands) and raises ``CancelledError``, so a submission in flight is neither answered nor charged
+        (§9.7 Resume)."""
         g = GateReport(passed=False, reason="the CI pipeline was stopped before it finished: the run is stopping")
         self.last_gate = g
         await _emit(self._monitor, "gate.stopped", level=4, summary="gate stopped: the run is stopping",
                     data={"reason": g.reason})
-        return g
+        await self._stop_gate.hold()
+        raise asyncio.CancelledError("the run is stopping")  # a halt whose control requested no stop
 
     @contextmanager
     def _runner(self):
@@ -2513,9 +2519,10 @@ class AuthoringSession:
                     + _NO_FABRICATION_LINE)
         return ci_run_text(run)
 
-    def halt(self) -> None:
-        """The run's stop reached this session (``RunControl.request_stop``, ``fail``): from now on the
-        coder starts nothing. Synchronous, idempotent and never raising, so the stop calls it before its
+    def halt(self, control: Any) -> None:
+        """The run's stop reached this session (``RunControl.request_stop``, ``fail``; ``control`` the
+        run's ``RunControl``, whose stop a gate the halt ends holds at, :meth:`_gate_stopped`): from now
+        on the coder starts nothing. Synchronous, idempotent and never raising, so the stop calls it before its
         first await. Every CI run of the coder's is stopped (one under way ends "stopped", its pytest
         killed; a queued one runs nothing), its candidate-environment tools are closed (a solve or
         build under way is killed), and from then on ``run_ci`` and the environment tools answer
@@ -2527,6 +2534,9 @@ class AuthoringSession:
             return
         self._halted = True
         try:
+            from auto_research.guard.stop import StopGate
+
+            self._stop_gate = StopGate(control)
             self._ci_closed = True
             for runner in list(getattr(self, "_ci_runners", ())):
                 runner.stop()

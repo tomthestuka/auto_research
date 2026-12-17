@@ -297,7 +297,7 @@ class RunControl:
     def _halt_sessions(self) -> None:
         """Halt every open coding session (synchronous, idempotent, never raising: ``halt``)."""
         for session in list(self.authoring_sessions.values()):
-            session.halt()
+            session.halt(self)
 
     def register_run_task(self, task: asyncio.Task | None) -> None:
         """Record the task running the pipeline, so :meth:`interrupt` can cancel it."""

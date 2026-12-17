@@ -2819,7 +2819,11 @@ async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
     if unready is not None:
         return unready
     session.submits_used += 1
-    gate = await session.run_gate_step()
+    try:
+        gate = await session.run_gate_step()
+    except asyncio.CancelledError:
+        session.submits_used -= 1  # a submission the run's stop ended in flight is not charged (§9.7)
+        raise
     if not gate.passed and gate.infrastructure:
         return _gate_infrastructure_failure(gate, session)
     if not gate.passed:

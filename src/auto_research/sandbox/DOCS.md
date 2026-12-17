@@ -2455,8 +2455,9 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   configuration allows (above).
 - `merge_flow.AuthoringSession._stop_ci(wait_s=60)` — stops every coder CI run and waits until none is
   under way (called by `aclose`).
-- `merge_flow.AuthoringSession.halt()` — the run's stop reaching the session (`RunControl.request_stop` and
-  `fail` call it for every session in `authoring_sessions`, before any await; §9.3.1): synchronous,
+- `merge_flow.AuthoringSession.halt(control)` — the run's stop reaching the session (`RunControl.request_stop` and
+  `fail` call it for every session in `authoring_sessions`, before any await, passing themselves as
+  `control`; a link registered while the run is ending passes the run's; §9.3.1): synchronous,
   idempotent, never raising. Stops every coder CI run (`_ci_closed`, each runner: a run under way ends
   `stopped`, its pytest killed), closes the candidate environments (a solve or build under way killed),
   schedules `_interrupt_coder` (the backend's `interrupt`, never awaited; a failure recorded
@@ -2466,9 +2467,14 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   is handed and the session keeps) answer
   `guard.stop.NOT_RUN.format(name=<tool>)` (a `run_ci` halted while it records its read of the brief
   too, with no `coder.ci.start` and no result); the session's default gate stops with it
-  (`run_gate(runner=)`), and `run_gate_step` on a halted session, or a gate a halt stopped, returns a
-  failing report (reason "the run is stopping"), kept as `last_gate`, recording `gate.stopped` and
-  neither `gate.result` nor the submission's checkpoint record; `start_drive` and `send` refuse
+  (`run_gate(runner=)`), and `run_gate_step` on a halted session, or a gate a halt stopped
+  (`_gate_stopped`), keeps a failing report (reason "the run is stopping") as `last_gate`, records
+  `gate.stopped` and neither `gate.result` nor the submission's checkpoint record, then ends its call as
+  the stop's cancel ends it: it holds at the run's stop (`guard.stop.StopGate(control).hold()`: the stop's
+  steps end, then the run task's cancel lands; `CancelledError` for a task no cancel reached), so the
+  holder's `submit_for_review` or `respond_to_review` is answered nothing, records no
+  `pipeline.link.counts` and a submit gives its submission back (a submission in flight is not charged,
+  §9.7 Resume); `start_drive` and `send` refuse
   (above). The disconnect, the tree's reset and the patch stay with `aclose` in the teardown's step 3,
   which first cancels a halt's interrupt still under way. Windows left open (residual): a Codex halt
   while `turn_start`'s request is in flight finds no turn id and sends no interrupt (that turn runs to
@@ -2755,3 +2761,4 @@ says otherwise.
 - 2026-12-16 — Module colead_shell, row CS3: the constants `INFRA_REFUNDS` and `COLEAD_REFUNDS` became the settings `tool_author_infra_refunds` and `tool_author_colead_refunds`.
 - 2026-12-16 — Module colead_shell, rows ST1, ST2: the gate's test runs leave the event loop (`_default_test_runner` → `_default_test_run` in a thread, a cancel kills its pytest); the run's stop halts every open coding session at its request (`AuthoringSession.halt`: CI runs stopped, `run_ci` and env tools answer not run, the coder interrupted through the new `CodingPipeline.interrupt`, the drive cancelled).
 - 2026-12-16 — Module colead_shell, review of ST1/ST2: the halt reaches the gate under way (`run_gate(runner=)`, `gate._stops_with`, `gate.stopped`, no verdict), a session halted before it registered starts no drive (`start_drive`, `send` → `not_run`, `_turn`), `run_ci` re-checks the halt after its brief read, `aclose` cancels the halt's interrupt, Codex's turn-already-over answer is not an error.
+- 2026-12-16 — Module colead_shell, stop join fix: a gate the halt stops, or does not start, ends the holder's call as the stop's cancel does (`halt(control)` keeps the run's control; `_gate_stopped` holds at `StopGate.hold` and raises `CancelledError`), so it is answered nothing, records no `pipeline.link.counts` and the submit's submission is given back.
