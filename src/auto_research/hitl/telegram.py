@@ -8,9 +8,9 @@ server-side for up to 24 h, so a poll gap / reconnect is lossless (unlike Slack 
 Design mirrors :mod:`auto_research.hitl.slack`:
 
 * **Multi-question ready** — each query's message(s) are posted and the human's reply is matched
-  by Telegram's native **reply-to** (``reply_to_message.message_id`` → the pending Future); a plain
-  reply resolves the query only when a single one is open. This keeps concurrent raises (future
-  parallel analysts) routable without a protocol change.
+  by Telegram's native **reply-to** (``reply_to_message.message_id`` → the pending Future), and only
+  a reply-to answers (user ruling 2026-12-17): any other message is the human's announcement to the
+  whole team. This keeps concurrent raises (future parallel analysts) routable without a protocol change.
 * **Rich messages first** — Bot API 10.1 ``sendRichMessage`` renders the agents' Markdown natively
   (headings, tables, ``$…$`` math, details; 32768 chars / 500 blocks), sent through
   ``Bot.do_api_request`` because python-telegram-bot 22.8 does not wrap it yet
@@ -25,7 +25,8 @@ Design mirrors :mod:`auto_research.hitl.slack`:
   a query's messages answers it. The human may answer with a photo, a document or an album; the
   connector downloads them into the query's ``reply_dir``.
 * **Edits** — an edited message is routed on its own, so editing a command never re-runs it; an edit
-  to a reply already taken as the answer gets a notice asking for a new message.
+  to a reply already taken as the answer, or to a message already announced, gets a notice asking for
+  a new message.
 * The ``python-telegram-bot`` ``Application`` is injectable so the send + reply-resolution logic is
   unit-testable without the library installed or any network. The library is imported lazily (only
   in ``start``/``_build_telegram_app``) so importing this module never hard-requires it.
@@ -57,7 +58,7 @@ _CHUNK = 3000  # headroom under the 4096 cap for HTML-tag expansion + header/hin
 _RICH_CHUNK = 30000
 _RICH_MAX_LINES = 400
 _TABLE_PRE_WIDTH = 60  # the widest aligned table row that still reads on a phone
-_ANSWERED_KEEP = 200  # reply message ids remembered for the edit notice
+_ANSWERED_KEEP = 200  # message ids (answers, announcements) and albums remembered for their notices
 # Media limits, all from the Bot API docs: sendPhoto (10 MB; width + height <= 10000; ratio <= 20),
 # sendDocument (50 MB), getFile (bots download up to 20 MB), captions (1024), rich messages (50 media).
 _PHOTO_MAX_BYTES = 10 * 1024 * 1024
@@ -125,6 +126,8 @@ class TelegramHandler:
         # Message ids of replies that resolved a question (insertion-ordered, bounded), so an
         # edit to one can be answered with a notice instead of being silently dropped.
         self._answered: dict[int, None] = {}
+        # Message ids of messages announced to the team (bounded likewise), so an edit to one gets a notice.
+        self._announced: dict[int, None] = {}
         # False once the server or library lacks sendRichMessage, so later sends skip straight
         # to HTML instead of paying a refused call each time.
         self._rich = True
@@ -200,7 +203,8 @@ class TelegramHandler:
         await self.handle_edit(update)
 
     async def handle_edit(self, update: Any) -> None:
-        """Answer an edit to a reply that was already taken as an answer; ignore every other edit.
+        """Answer an edit to a reply that was already taken as an answer, or to a message announced to the
+        team; ignore every other edit.
 
         The answer was consumed the moment the original reply arrived, so the edit cannot change
         it; the notice tells the human to send a new message instead. Edits to commands and to
@@ -217,6 +221,8 @@ class TelegramHandler:
                 "<i>That reply was already taken as the answer before the edit. "
                 "Send a new message to amend it.</i>"
             )
+        elif getattr(msg, "message_id", None) in self._announced:
+            await self._send("<i>Edits are not passed on; send a new message.</i>")
 
     def attach_commands(self, ctx: Any) -> None:
         """Wire the run-scoped HITL command context (§12 Stage 3); enables /help,/status,/steer,/stop."""
@@ -286,11 +292,17 @@ class TelegramHandler:
             self._resolve(fut, _Reply(text), [msg])
             return
         try:
-            task = asyncio.get_running_loop().create_task(self._announce(text))
+            task = asyncio.get_running_loop().create_task(self._announce(text, msg))
         except RuntimeError:  # no running loop (a synchronous test drive): nothing to announce
             return
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._announce_done)
+
+    def _announce_done(self, task: asyncio.Task) -> None:
+        """Forget a finished announcement task; one that failed is logged, never silent."""
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("Telegram announcement failed: %r", task.exception())
 
     def _human_message(self, update: Any) -> Any | None:
         """The update's message when it is a human's message in our chat, else ``None``."""
@@ -313,16 +325,24 @@ class TelegramHandler:
         fut = self._pending.get(rid) if rid is not None else None
         return fut if fut is not None and not fut.done() else None
 
-    async def _announce(self, text: str) -> None:
-        """Announce ``text`` to the whole team (``hitl.commands.announce_command``) and post its reply;
-        before the run wired its commands, tell the human the words reached nobody."""
+    async def _announce(self, text: str, msg: Any) -> None:
+        """Announce ``text`` (the words of ``msg``) to the whole team (``hitl.commands.announce_command``) and
+        post its reply; an edit to ``msg`` later gets a notice (:meth:`handle_edit`). Before the run wired its
+        commands, tell the human the words reached nobody: with a question open (the launch ping is asked
+        then), that the question is answered by a reply to it; else to send the words again shortly."""
         if self._cmd_ctx is None:
-            await self._send("<i>That message reached nobody: the run is not taking messages yet. "
-                             "Send it again shortly.</i>")
+            if any(not fut.done() for fut in self._pending.values()):
+                await self._send("<i>That message reached nobody: it replied to no question. To answer the "
+                                 "question above, reply to its message (long-press it, then Reply).</i>")
+            else:
+                await self._send("<i>That message reached nobody: the run is not taking messages yet. "
+                                 "Send it again shortly.</i>")
             return
         from auto_research.hitl.commands import announce_command
 
         reply = await announce_command(self._cmd_ctx, text, source="telegram")
+        if reply.accepted:
+            _remember(self._announced, getattr(msg, "message_id", None))
         await self._send_md(str(reply))
 
     async def _unrouted_files(self, msg: Any) -> None:
@@ -331,7 +351,7 @@ class TelegramHandler:
         asker's reply)."""
         caption = (getattr(msg, "caption", None) or "").strip()
         if caption:
-            await self._announce(caption)
+            await self._announce(caption, msg)
         await self._send("<i>Files reach an agent only as a reply to its question (long-press the "
                          "question, then Reply); these files were not passed on.</i>")
 
@@ -340,11 +360,7 @@ class TelegramHandler:
             return
         fut.set_result(reply)
         for msg in msgs:
-            mid = getattr(msg, "message_id", None)
-            if mid is not None:
-                self._answered[mid] = None
-        while len(self._answered) > _ANSWERED_KEEP:
-            self._answered.pop(next(iter(self._answered)))
+            _remember(self._answered, getattr(msg, "message_id", None))
 
     async def handle_media(self, update: Any) -> None:
         """Answer an open question with the photo or document the human sent (caption = words).
@@ -370,9 +386,7 @@ class TelegramHandler:
         if album is None:
             fut = self._route(msg)
             if fut is None:
-                self._unrouted_albums[group] = None
-                while len(self._unrouted_albums) > _ANSWERED_KEEP:
-                    self._unrouted_albums.pop(next(iter(self._unrouted_albums)))
+                _remember(self._unrouted_albums, group)
                 await self._unrouted_files(msg)
                 return
             album = self._albums[group] = {"fut": fut, "msgs": [], "timer": None}
@@ -611,7 +625,7 @@ class TelegramHandler:
 
         The seat-to-seat mirror (``orchestration.yaml: channel_mirror``) calls this for every text
         one seat sends another. It registers no pending question, so a reply to it is not taken as
-        an answer and it never makes a plain reply ambiguous."""
+        an answer (it is announced, as any message that replies to no open question)."""
         await self.start()
         await self._send_md(text, silent=True)
 
@@ -685,6 +699,15 @@ class TelegramHandler:
             query_id=query.id, answer=reply.text, attachments=reply.attachments,
             notes=notes + reply.notes, source="telegram",
         )
+
+
+def _remember(ids: dict[Any, None], key: Any) -> None:
+    """Add ``key`` to the insertion-ordered ``ids``, keeping the newest ``_ANSWERED_KEEP``."""
+    if key is None:
+        return
+    ids[key] = None
+    while len(ids) > _ANSWERED_KEEP:
+        ids.pop(next(iter(ids)))
 
 
 def _command_word(update: Any) -> str:
