@@ -14,6 +14,7 @@ import asyncio
 import concurrent.futures
 import sys
 import threading
+import weakref
 
 from rich.console import Console
 from rich.markdown import Markdown
@@ -99,14 +100,31 @@ async def _read_stdin_line() -> str:
     return await answered
 
 
+#: The terminal's turn, one per event loop (made lazily in the running loop; an ``asyncio.Lock`` serves one
+#: loop): the questions open at once are shown and answered one at a time, in the order asked.
+_turns: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+def _turn() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _turns.get(loop)
+    if lock is None:
+        lock = _turns[loop] = asyncio.Lock()
+    return lock
+
+
 async def cli_stdin_handler(query: HumanQuery) -> HumanResponse:
     """Prompt the attended terminal for an answer and return it (blocking, off-thread).
 
-    Waits at most ``response_timeout_s()`` (shared across all HITL channels) before raising
-    ``TimeoutError`` — so even an attended terminal no longer hangs the run forever, and since
-    2026-09-12 a timed-out prompt no longer hangs the **process** either (see
-    :func:`_read_stdin_line`).
+    One question at a time (main's ruling, 2026-12-17): a question waits for the terminal's turn
+    (:func:`_turn`, first come first served), then is shown, and a line answers only the question
+    shown; a question that ends (answered, from the UI too: the edge cancels this call; timed out)
+    frees the terminal for the next. Waits at most ``response_timeout_s()`` (shared across all HITL
+    channels) from when it is shown before raising ``TimeoutError`` — so even an attended terminal
+    no longer hangs the run forever, and since 2026-09-12 a timed-out prompt no longer hangs the
+    **process** either (see :func:`_read_stdin_line`).
     """
-    _render(query)
-    answer = await asyncio.wait_for(_read_stdin_line(), timeout=response_timeout_s())
+    async with _turn():
+        _render(query)
+        answer = await asyncio.wait_for(_read_stdin_line(), timeout=response_timeout_s())
     return HumanResponse(query_id=query.id, answer=answer.strip(), source="cli")

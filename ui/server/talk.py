@@ -1,5 +1,5 @@
 """Talking to a run (step 6b, row S3; contract C's talk routes over contract A): ``POST
-/api/runs/{run_id}/answer|steer|status|stop`` pass the call to the run's UI socket
+/api/runs/{run_id}/answer|steer|announce|status|stop`` pass the call to the run's UI socket
 (``run_access.connect``, which reaches it through its folder, so any depth of record folder works) and hand
 its reply back as it came.
 
@@ -25,7 +25,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.responses import JSONResponse
 
 from auto_research import run_access
-from ui.server.models import AnswerBody, Refused, StatusBody, SteerBody, TalkReply
+from ui.server.models import AnnounceBody, AnswerBody, Refused, StatusBody, SteerBody, TalkReply
 
 #: The longest the server waits on the run's socket for each step of a call (s; httpx's connect, write and
 #: read timeouts): a ``/status`` runs the status monitor, a model loop over the ledger, before it answers.
@@ -98,6 +98,13 @@ async def answer(run_id: str, body: AnswerBody) -> JSONResponse:
 async def steer(run_id: str, body: SteerBody) -> JSONResponse:
     """A steer to the unit instance ``to`` (production's ``/steer``)."""
     return await _talk(run_id, "steer", body)
+
+
+@router.post("/announce", response_model=TalkReply, responses=_RESPONSES)
+async def announce(run_id: str, body: AnnounceBody) -> JSONResponse:
+    """The human's words to the whole team (production's ``/announce``): every live agent reads them at its
+    next step (the user's ruling 2026-12-17)."""
+    return await _talk(run_id, "announce", body)
 
 
 @router.post("/status", response_model=TalkReply, responses=_RESPONSES)

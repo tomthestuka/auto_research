@@ -228,7 +228,8 @@ def _before(row: Mapping[str, Any], until: int | None) -> bool:
 
 
 #: How a human's text opens when a seat is shown it (``run_control.InboxEntry.render``).
-_HUMAN_HEADS = ("[Reply from the human] ", "[Human steer] ", "[Message from human] ")
+_HUMAN_HEADS = ("[Reply from the human] ", "[Human steer] ", "[Announcement from the human to the whole team] ",
+                "[Message from human] ")
 
 
 def _human_words(rendered: str) -> str:
@@ -247,7 +248,7 @@ def human_exchange(source: Any, actor: str, *, run_id: str | None = None,
                    until: int | None = None) -> list[tuple[str, str]]:
     """The actor's exchange with the human, oldest first, read from the run's ledger (C4, C4b):
     what it sent the human (``channel.message`` to ``human``, ``("to", text)``) and every human
-    text it was shown — a reply, a ``/steer``, a message (the ``<role>.<action>.<kind>`` record of
+    text it was shown — a reply, a ``/steer``, an announcement, a message (the ``<role>.<action>.<kind>`` record of
     the injection, ``("from", words)``). A seat in a new process starts from this."""
     path = getattr(source, "jsonl_path", None) if not isinstance(source, str | Path) else source
     if path is None or not Path(path).is_file():
@@ -260,7 +261,7 @@ def human_exchange(source: Any, actor: str, *, run_id: str | None = None,
         event = str(row.get("event") or "")
         if event == "channel.message" and data.get("from") == actor and data.get("to") == "human":
             out.append(("to", str(data.get("text") or "")))
-        elif row.get("actor") == actor and event.rsplit(".", 1)[-1] in ("reply", "steer", "message"):
+        elif row.get("actor") == actor and event.rsplit(".", 1)[-1] in ("reply", "steer", "announcement", "message"):
             message = str(data.get("message") or "")
             if message.startswith(_HUMAN_HEADS):
                 out.append(("from", _human_words(message)))

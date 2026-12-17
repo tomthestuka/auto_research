@@ -40,7 +40,7 @@ export interface CommandPaletteProps {
   groups: PaletteGroup[]
   /** Runs a typed "/" command (the run page's handler); absent, the palette offers no "Run <text>". */
   onCommand?(text: string): void
-  /** The word the "/" item reads for `text` ("Run" a command, "Send" an answer); "Run" when absent. */
+  /** The word the "/" item reads for `text` ("Run" a command, "Send" words to the team); "Run" when absent. */
   verb?(text: string): string
 }
 

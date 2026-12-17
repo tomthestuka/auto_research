@@ -54,4 +54,18 @@ describe('row H5 — the steers the human sent, from the ledger', () => {
     conn.send('unit', 201, { ...f.unitById('a1'), steers: [steer('First.', 'delivered', { turn: 'a1#4' }), steer('Second steer.', 'queued')] })
     await waitFor(() => expect(p).toHaveTextContent(/Delivered[^]*a1#4/))
   })
+
+  test('an announcement the agent received reads as told to the whole team; a steer as sent to it', async () => {
+    // module announce (the user's ruling 2026-12-17): the agent's copy of the human's words to the team
+    const { conn } = await openRun('/runs/r-live?unit=a1')
+    conn.send('unit', 200, { ...f.unitById('a1'), steers: [
+      steer('Wrap up by noon.', 'queued', { kind: 'announcement', msg_id: 'announce/x/a1' }),
+      steer('Use the 2-8 keV band.', 'queued', { kind: 'steer' }),
+    ] })
+    const p = await panel('a1')
+    const told = await within(p).findByText('Wrap up by noon.')
+    expect(told.closest('li')).toHaveTextContent(/You told the team/)
+    expect(within(p).getByText('Use the 2-8 keV band.').closest('li')).toHaveTextContent(/You sent/)
+    expect(within(p).getByText('Use the 2-8 keV band.').closest('li')).not.toHaveTextContent(/the team/)
+  })
 })

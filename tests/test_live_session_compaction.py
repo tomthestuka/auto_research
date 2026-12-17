@@ -444,7 +444,7 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
                 attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
                 # The human's `/steer`, through production's command path: queued in the worker's inbox
                 # (a steer wakes no idle seat), delivered at its turn's first step.
-                steered.append(await dispatch_command(f"/steer all {SESSION_STEER}", ctx))
+                steered.append(await dispatch_command(f"/steer 1 {SESSION_STEER}", ctx))
                 return await worker.run_brief(SESSION_TASK, sender="analyst_lead")
             finally:
                 await worker.driver.close()
@@ -470,7 +470,7 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
         json.dumps(record, indent=2, default=str), encoding="utf-8")
     print(f"[session-compaction] ${cost} compactions {len(compactions)} status {record['status']}")
 
-    assert steered and "queued** for all 1 role(s)" in str(steered[0]), steered
+    assert steered and "Steer **queued** for `analyst_worker_0`" in str(steered[0]), steered
     assert compactions, "the session never passed its forced line"
     first = compactions[0]
     assert first["data"]["trigger"] == "forced", first["data"]

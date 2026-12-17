@@ -374,7 +374,8 @@ describe('the panel, the dock and the map below xl', () => {
     await runCommandInPalette(user, '/later')
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Session a1' })).not.toBeInTheDocument())
     expect(await conversation()).toBeInTheDocument()
-    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/answer')[0]?.body).toMatchObject({ text: '/later' }))
+    // module announce (the user's ruling 2026-12-17): the dock's words are told to the team (was: the answer)
+    await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/announce')[0]?.body).toEqual({ text: '/later' }))
   })
 
   test('a steer typed in the palette keeps the panel it opens', async () => {

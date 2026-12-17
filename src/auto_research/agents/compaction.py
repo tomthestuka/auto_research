@@ -48,7 +48,8 @@ from auto_research.harness.context import (  # noqa: F401 — re-exported under 
 from auto_research.models import ModelMessage, ModelResponse, ToolResultMessage
 
 #: How a human's text opens in a seat's conversation (``run_control.InboxEntry.render``).
-HUMAN_HEADS = ("[Reply from the human]", "[Human steer]", "[Message from human]")
+HUMAN_HEADS = ("[Reply from the human]", "[Human steer]", "[Announcement from the human to the whole team]",
+               "[Message from human]")
 #: How another member's text opens (``InboxEntry.render``); the human's and a notice's do not count.
 _PEER_HEAD = re.compile(r"^\[Message from (?!human\])[^\]]+\]")
 

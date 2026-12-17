@@ -442,13 +442,16 @@ def test_the_folds_copies_of_the_pipelines_and_the_channels_names_are_production
     production's constant, or to what production's own code writes where it names none."""
     from auto_research.hitl.commands import _known_commands
     from auto_research.hitl.router import ANSWER_PREFIX, HUMAN, QUERY_CLOSED
+    from auto_research.run_control import ANNOUNCEMENT
     from auto_research.units.pipeline import CHAIN_STOPPED, FILING_EVENT, LINK_OPEN, REOPEN_EVENT
     from ui.server import fold
 
     assert (fold.LINK_OPEN, fold.LINK_REOPEN, fold.CHAIN_STOPPED, fold.FILING_EVENT) == (
         LINK_OPEN, REOPEN_EVENT, CHAIN_STOPPED, FILING_EVENT)
     assert (fold.HUMAN, fold.ANSWER_PREFIX, fold.QUESTION_CLOSERS) == (HUMAN, ANSWER_PREFIX, QUERY_CLOSED)
-    assert fold.COMMANDS == {name.lstrip("/").split()[0] for name, _ in _known_commands()}
+    # the typed commands, and the announcement every front-end records (module announce: no typed command)
+    assert fold.COMMANDS == {name.lstrip("/").split()[0] for name, _ in _known_commands()} | {fold.ANNOUNCE}
+    assert fold.HUMAN_PUTS == {"steer", ANNOUNCEMENT}
 
 
 def test_the_folds_preflight_and_coder_names_are_what_productions_code_writes(tmp_path, monkeypatch):

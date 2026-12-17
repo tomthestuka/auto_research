@@ -4,6 +4,8 @@ A starlette app served by uvicorn in the run's own event loop, at ``<ledger_dir>
 (``run_access.socket_path``), owner-only. It talks to the run and reads nothing: the UI reads the ledger.
 
 - ``POST /steer {to, text}`` → ``hitl.commands.steer_command`` (the one steer path, by instance name);
+- ``POST /announce {text}`` → ``hitl.commands.announce_command`` (the human's word to the whole team, the dock
+  box); an accepted one is echoed to the run's channel where it posts, in the background;
 - ``POST /status {question}`` and ``POST /stop {}`` → ``hitl.commands.dispatch_command`` without an
   acknowledgement, so the reply is the command's outcome;
 - ``POST /answer {query_id, text}`` → the run's human edge (``edge.answer(query_id, text, source="ui")
@@ -50,6 +52,10 @@ class _Steer(_Body):
     text: str
 
 
+class _Announce(_Body):
+    text: str
+
+
 class _Status(_Body):
     question: str = ""
 
@@ -89,7 +95,9 @@ class RunSocket:
         self._task: asyncio.Task | None = None
         self._bound: tuple[int, int] | None = None  # (device, inode) of the file this socket bound
         self._app = Starlette(routes=[Route(f"/{name}", handler, methods=["POST"]) for name, handler in (
-            ("steer", self._steer), ("status", self._status), ("stop", self._stop), ("answer", self._answer))])
+            ("steer", self._steer), ("announce", self._announce), ("status", self._status), ("stop", self._stop),
+            ("answer", self._answer))])
+        self._echoes: set[asyncio.Task] = set()  # echoes in flight when no run control holds them
 
     def attach_commands(self, ctx: Any) -> None:
         """Take the run's command context (``hitl.commands.CommandContext``); commands are refused before."""
@@ -168,6 +176,44 @@ class RunSocket:
 
         return await self._command(request, _Steer, lambda body: steer_command(
             self.commands, body.to, body.text, source=SOURCE))
+
+    async def _announce(self, request: Request) -> JSONResponse:
+        from auto_research.hitl.commands import announce_command
+
+        async def run(body: _Announce) -> Any:
+            reply = await announce_command(self.commands, body.text, source=SOURCE)
+            if reply.accepted:
+                self._spawn_echo(body.text)
+            return reply
+
+        return await self._command(request, _Announce, run)
+
+    def _spawn_echo(self, text: str) -> None:
+        """Echo an announcement made in the UI to the run's channel where it posts (``edge.channel_notify``), in
+        the background: the run control holds the task, so a stop cancels it with the run's other waits."""
+        from auto_research.hitl.edge import channel_notify
+
+        notify = channel_notify(self.edge)
+        if notify is None:
+            return
+        task = asyncio.ensure_future(self._echo(notify, text))
+        control = getattr(self.commands, "run_control", None)
+        if control is not None:
+            control.register_background(task)
+        else:
+            self._echoes.add(task)
+            task.add_done_callback(self._echoes.discard)
+
+    async def _echo(self, notify: Any, text: str) -> None:
+        """Post the echo; a failed one is recorded (``hitl.echo_error``) and the announcement stands."""
+        try:
+            await notify(f"Announced to the team from the UI: {text.strip()}")
+        except Exception as exc:  # noqa: BLE001 — the team has it; the channel's copy is a courtesy
+            if self.monitor is not None:
+                with contextlib.suppress(Exception):
+                    await self.monitor.record("channel", "hitl.echo_error", level=2, actor="human",
+                                              summary=f"the UI's announcement was not echoed to the channel: {exc!r}",
+                                              data={"error": repr(exc)})
 
     async def _status(self, request: Request) -> JSONResponse:
         from auto_research.hitl.commands import dispatch_command

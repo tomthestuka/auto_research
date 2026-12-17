@@ -8,9 +8,9 @@ server-side for up to 24 h, so a poll gap / reconnect is lossless (unlike Slack 
 Design mirrors :mod:`auto_research.hitl.slack`:
 
 * **Multi-question ready** — each query's message(s) are posted and the human's reply is matched
-  by Telegram's native **reply-to** (``reply_to_message.message_id`` → the pending Future); a plain
-  reply resolves the query only when a single one is open. This keeps concurrent raises (future
-  parallel analysts) routable without a protocol change.
+  by Telegram's native **reply-to** (``reply_to_message.message_id`` → the pending Future), and only
+  a reply-to answers (user ruling 2026-12-17): a reply-to a closed question reaches its asker as a
+  steer, any other message is the human's announcement to the whole team. This keeps concurrent raises (future parallel analysts) routable without a protocol change.
 * **Rich messages first** — Bot API 10.1 ``sendRichMessage`` renders the agents' Markdown natively
   (headings, tables, ``$…$`` math, details; 32768 chars / 500 blocks), sent through
   ``Bot.do_api_request`` because python-telegram-bot 22.8 does not wrap it yet
@@ -25,7 +25,8 @@ Design mirrors :mod:`auto_research.hitl.slack`:
   a query's messages answers it. The human may answer with a photo, a document or an album; the
   connector downloads them into the query's ``reply_dir``.
 * **Edits** — an edited message is routed on its own, so editing a command never re-runs it; an edit
-  to a reply already taken as the answer gets a notice asking for a new message.
+  to a reply already taken as the answer, or to a message already announced, gets a notice asking for
+  a new message.
 * The ``python-telegram-bot`` ``Application`` is injectable so the send + reply-resolution logic is
   unit-testable without the library installed or any network. The library is imported lazily (only
   in ``start``/``_build_telegram_app``) so importing this module never hard-requires it.
@@ -57,7 +58,7 @@ _CHUNK = 3000  # headroom under the 4096 cap for HTML-tag expansion + header/hin
 _RICH_CHUNK = 30000
 _RICH_MAX_LINES = 400
 _TABLE_PRE_WIDTH = 60  # the widest aligned table row that still reads on a phone
-_ANSWERED_KEEP = 200  # reply message ids remembered for the edit notice
+_ANSWERED_KEEP = 200  # message ids (answers, announcements) and albums remembered for their notices
 # Media limits, all from the Bot API docs: sendPhoto (10 MB; width + height <= 10000; ratio <= 20),
 # sendDocument (50 MB), getFile (bots download up to 20 MB), captions (1024), rich messages (50 media).
 _PHOTO_MAX_BYTES = 10 * 1024 * 1024
@@ -117,13 +118,20 @@ class TelegramHandler:
         # Each open question's reply_dir (keyed by its Future), and albums still arriving.
         self._reply_dirs: dict[asyncio.Future[Any], Path | None] = {}
         self._albums: dict[str, dict[str, Any]] = {}
-        # Albums whose first item matched no single question (noticed once, rest ignored), and
-        # the notice tasks scheduled from the synchronous text path (kept so they are not collected).
+        # Albums whose first item replied to no open question (announced and noticed once, the rest
+        # ignored), and the announcements of the synchronous text path, each in its own task (kept so
+        # it is not collected; ``aclose`` cancels what is left).
         self._unrouted_albums: dict[str, None] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
         # Message ids of replies that resolved a question (insertion-ordered, bounded), so an
         # edit to one can be answered with a notice instead of being silently dropped.
         self._answered: dict[int, None] = {}
+        # Message ids of messages passed on (announced, or a late reply steered to its asker; bounded
+        # likewise), so an edit to one gets a notice.
+        self._passed_on: dict[int, None] = {}
+        # Each closed question's message ids (every chunk and file message) → the agent that asked it
+        # (bounded likewise), so a late reply-to reaches its asker (main's ruling (b), 2026-12-17).
+        self._closed: dict[int, str] = {}
         # False once the server or library lacks sendRichMessage, so later sends skip straight
         # to HTML instead of paying a refused call each time.
         self._rich = True
@@ -199,7 +207,8 @@ class TelegramHandler:
         await self.handle_edit(update)
 
     async def handle_edit(self, update: Any) -> None:
-        """Answer an edit to a reply that was already taken as an answer; ignore every other edit.
+        """Answer an edit to a reply that was already taken as an answer, or to a message announced to the
+        team; ignore every other edit.
 
         The answer was consumed the moment the original reply arrived, so the edit cannot change
         it; the notice tells the human to send a new message instead. Edits to commands and to
@@ -216,6 +225,8 @@ class TelegramHandler:
                 "<i>That reply was already taken as the answer before the edit. "
                 "Send a new message to amend it.</i>"
             )
+        elif getattr(msg, "message_id", None) in self._passed_on:
+            await self._send("<i>Edits are not passed on; send a new message.</i>")
 
     def attach_commands(self, ctx: Any) -> None:
         """Wire the run-scoped HITL command context (§12 Stage 3); enables /help,/status,/steer,/stop."""
@@ -268,9 +279,11 @@ class TelegramHandler:
         """Resolve a pending Future from a human reply.
 
         Routes a **reply-to** one of a query's posted messages to that query's Future
-        (unambiguous even with several questions open); a plain reply resolves the single open
-        question when exactly one is pending. Ignores other chats, the bot's own messages, and
-        empty text. Separated from the handler wiring so tests can drive it with a fake update.
+        (unambiguous even with several questions open). Any other text answers nothing (user ruling
+        2026-12-17: only an explicit reply answers) and is passed on in its own task (:meth:`_pass_on`):
+        a reply-to a closed question to its asker as a steer, anything else announced to the whole
+        team. Ignores other chats, the bot's own messages, and empty text.
+        Separated from the handler wiring so tests can drive it with a fake update.
         """
         msg = self._human_message(update)
         if msg is None:
@@ -281,13 +294,19 @@ class TelegramHandler:
         fut = self._route(msg)
         if fut is not None:
             self._resolve(fut, _Reply(text), [msg])
-        elif self._open_count() > 1:
-            try:
-                task = asyncio.get_running_loop().create_task(self._ambiguous_notice())
-            except RuntimeError:  # no running loop (a synchronous test drive): nothing to post
-                return
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(self._pass_on(text, msg))
+        except RuntimeError:  # no running loop (a synchronous test drive): nothing to pass on
+            return
+        self._tasks.add(task)
+        task.add_done_callback(self._pass_on_done)
+
+    def _pass_on_done(self, task: asyncio.Task) -> None:
+        """Forget a finished task passing a message on; one that failed is logged, never silent."""
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("Telegram message not passed on: %r", task.exception())
 
     def _human_message(self, update: Any) -> Any | None:
         """The update's message when it is a human's message in our chat, else ``None``."""
@@ -303,46 +322,63 @@ class TelegramHandler:
         return msg
 
     def _route(self, msg: Any) -> asyncio.Future[Any] | None:
-        """The open question ``msg`` answers: the one it replies to, else the single open one."""
-        reply_to = getattr(msg, "reply_to_message", None)
-        rid = getattr(reply_to, "message_id", None) if reply_to is not None else None
-        if rid is not None and rid in self._pending:
-            fut = self._pending.get(rid)  # reply-to → unambiguous
-        else:
-            # Dedupe by Future identity, NOT by message_id: a chunked query registers every
-            # chunk's message_id against the SAME Future, so counting entries would see one
-            # multi-chunk question as "many open" and refuse a plain reply (forcing reply-to).
-            open_futs = list({id(f): f for f in self._pending.values() if not f.done()}.values())
-            fut = open_futs[0] if len(open_futs) == 1 else None
+        """The open question ``msg`` answers: the one its reply-to names (any chunk of it), else
+        ``None`` (user ruling 2026-12-17: only an explicit reply answers a question)."""
+        fut = self._pending.get(_reply_to_id(msg))
         return fut if fut is not None and not fut.done() else None
 
-    def _open_count(self) -> int:
-        return len({id(f) for f in self._pending.values() if not f.done()})
+    async def _pass_on(self, text: str, msg: Any) -> None:
+        """Pass on ``text`` (the words of ``msg``, which answer no open question) and post the outcome: a reply-to
+        a closed question (answered, from the UI too, or timed out; :attr:`_closed`) goes to the agent that
+        asked it as a steer (``hitl.commands.steer_command``; its refusal posted as is: an asker off the roster,
+        the coder or the launch ping, or one a parent stopped); anything else is announced to the whole team
+        (``hitl.commands.announce_command``; main's ruling (b), 2026-12-17). An edit to ``msg`` later gets a
+        notice (:meth:`handle_edit`). Before the run wired its commands, tell the human the words reached
+        nobody: with a question open (the launch ping is asked then), that the question is answered by a reply
+        to it; else to send the words again shortly."""
+        if self._cmd_ctx is None:
+            if any(not fut.done() for fut in self._pending.values()):
+                await self._send("<i>That message reached nobody: it replied to no question. To answer the "
+                                 "question above, reply to its message (long-press it, then Reply).</i>")
+            else:
+                await self._send("<i>That message reached nobody: the run is not taking messages yet. "
+                                 "Send it again shortly.</i>")
+            return
+        from auto_research.hitl.commands import announce_command, steer_command
 
-    async def _ambiguous_notice(self) -> None:
-        """Tell the human a plain message matched no single question, so it was not an answer."""
-        await self._send(
-            f"<i>{self._open_count()} questions are open, so that message was not taken as an "
-            "answer. Reply to the question you mean (long-press it, then Reply).</i>"
-        )
+        asker = self._closed.get(_reply_to_id(msg))
+        if asker is None:
+            reply = await announce_command(self._cmd_ctx, text, source="telegram")
+        else:
+            reply = await steer_command(self._cmd_ctx, asker, text, source="telegram")
+        if reply.accepted:
+            _remember(self._passed_on, getattr(msg, "message_id", None))
+        await self._send_md(str(reply))
+
+    async def _unrouted_files(self, msg: Any) -> None:
+        """Files sent as no reply to an open question: the caption, if any, is passed on as a text is
+        (:meth:`_pass_on`); the human is told files reach an agent only as a reply to its question (they
+        become receipts of the asker's reply)."""
+        caption = (getattr(msg, "caption", None) or "").strip()
+        if caption:
+            await self._pass_on(caption, msg)
+        await self._send("<i>Files reach an agent only as a reply to its question (long-press the "
+                         "question, then Reply); these files were not passed on.</i>")
 
     def _resolve(self, fut: asyncio.Future[Any], reply: _Reply, msgs: list[Any]) -> None:
         if fut.done():
             return
         fut.set_result(reply)
         for msg in msgs:
-            mid = getattr(msg, "message_id", None)
-            if mid is not None:
-                self._answered[mid] = None
-        while len(self._answered) > _ANSWERED_KEEP:
-            self._answered.pop(next(iter(self._answered)))
+            _remember(self._answered, getattr(msg, "message_id", None))
 
     async def handle_media(self, update: Any) -> None:
         """Answer an open question with the photo or document the human sent (caption = words).
 
         An album arrives as one update per item sharing a ``media_group_id``: its first item picks
         the question, and the whole album answers it once no new item has come for
-        ``_ALBUM_SETTLE_S``. Separated from the handler wiring so tests can drive it."""
+        ``_ALBUM_SETTLE_S``. Files sent as no reply to an open question are :meth:`_unrouted_files`
+        (an album once). Separated from the handler wiring so tests can drive it."""
         msg = self._human_message(update)
         if msg is None:
             return
@@ -351,20 +387,17 @@ class TelegramHandler:
             fut = self._route(msg)
             if fut is not None:
                 self._resolve(fut, await self._collect(fut, [msg]), [msg])
-            elif self._open_count() > 1:
-                await self._ambiguous_notice()
+            else:
+                await self._unrouted_files(msg)
             return
         if group in self._unrouted_albums:
-            return  # the album's first item already got the notice
+            return  # the album's first item was announced and noticed
         album = self._albums.get(group)
         if album is None:
             fut = self._route(msg)
             if fut is None:
-                if self._open_count() > 1:
-                    self._unrouted_albums[group] = None
-                    while len(self._unrouted_albums) > _ANSWERED_KEEP:
-                        self._unrouted_albums.pop(next(iter(self._unrouted_albums)))
-                    await self._ambiguous_notice()
+                _remember(self._unrouted_albums, group)
+                await self._unrouted_files(msg)
                 return
             album = self._albums[group] = {"fut": fut, "msgs": [], "timer": None}
         album["msgs"].append(msg)
@@ -463,7 +496,7 @@ class TelegramHandler:
 
     async def aclose(self) -> None:
         current = asyncio.current_task()
-        for task in list(self._command_tasks):
+        for task in [*self._command_tasks, *self._tasks]:
             if task is not current:
                 task.cancel()
         if self._steps and self.app is not None:
@@ -602,7 +635,7 @@ class TelegramHandler:
 
         The seat-to-seat mirror (``orchestration.yaml: channel_mirror``) calls this for every text
         one seat sends another. It registers no pending question, so a reply to it is not taken as
-        an answer and it never makes a plain reply ambiguous."""
+        an answer (it is announced, as any message that replies to no open question)."""
         await self.start()
         await self._send_md(text, silent=True)
 
@@ -650,7 +683,7 @@ class TelegramHandler:
         ids: list[int] = []
 
         # Register each message_id -> Future the instant its message exists, so a fast reply-to
-        # (or a single-open plain reply) arriving mid-send resolves the query rather than being
+        # arriving mid-send, to any of its chunks, resolves the query rather than being
         # dropped — which would otherwise block the run to the full response timeout ([E4]).
         def _register(posted: Any) -> None:
             self._pending[posted.message_id] = fut
@@ -669,6 +702,7 @@ class TelegramHandler:
         finally:
             for mid in ids:
                 self._pending.pop(mid, None)
+                _remember(self._closed, mid, query.asked_by)
             self._reply_dirs.pop(fut, None)
         if not isinstance(reply, _Reply):  # the /stop sentinel, or a bare text answer
             reply = _Reply(str(reply))
@@ -676,6 +710,20 @@ class TelegramHandler:
             query_id=query.id, answer=reply.text, attachments=reply.attachments,
             notes=notes + reply.notes, source="telegram",
         )
+
+
+def _remember(ids: dict[Any, Any], key: Any, value: Any = None) -> None:
+    """Add ``key`` (mapped to ``value``) to the insertion-ordered ``ids``, keeping the newest ``_ANSWERED_KEEP``."""
+    if key is None:
+        return
+    ids[key] = value
+    while len(ids) > _ANSWERED_KEEP:
+        ids.pop(next(iter(ids)))
+
+
+def _reply_to_id(msg: Any) -> int | None:
+    """The message id ``msg`` replies to, or ``None``."""
+    return getattr(getattr(msg, "reply_to_message", None), "message_id", None)
 
 
 def _command_word(update: Any) -> str:

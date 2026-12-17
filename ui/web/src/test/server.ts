@@ -31,6 +31,7 @@ export const handlers = [
   http.post('*/api/runs/:runId/resume', ({ params }) => HttpResponse.json({ run_id: String(params.runId) }, { status: 202 })),
   http.post('*/api/runs/:runId/answer', () => HttpResponse.json({ ok: true, text: 'answer delivered' })),
   http.post('*/api/runs/:runId/steer', () => HttpResponse.json({ ok: true, text: 'steer delivered' })),
+  http.post('*/api/runs/:runId/announce', () => HttpResponse.json({ ok: true, text: 'announced to the team' })),
   http.post('*/api/runs/:runId/status', () => HttpResponse.json({ ok: true, text: 'All units working.' })),
   http.post('*/api/runs/:runId/stop', () => HttpResponse.json({ ok: true, text: 'stop acknowledged' })),
   http.get('*/api/design/schemas', () => HttpResponse.json(f.designSchemas)),

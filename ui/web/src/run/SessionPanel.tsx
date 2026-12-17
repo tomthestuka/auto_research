@@ -4,12 +4,15 @@
 // the model's text as markdown with server-drawn boxes, each tool call a collapsed line named by its short name,
 // each task one line "Brief received" opening the Brief tab), "Brief" (a task's brief as its receiver read it, the
 // text as sent behind "Show raw"; main's call C-3) and "Details" (definition, parent, instance, turns, the system
-// prompt collapsed); and at its foot the "Steer <unit>" box, whose reply shows under it (never a toast, never in
-// the thread). Whether a steer can be sent is the server's flag (`can_steer`) and the run's state; a `/steer`
-// typed in the thread leaves its words for the box in `store/steerDraft` (row A).
-import { ArrowUp, ChevronRight, FileText, MessageSquare, Navigation, Sparkles, Wrench } from 'lucide-react'
+// prompt collapsed); and at its foot the unit's box, whose reply shows under it (never a toast, never in the
+// thread). While the unit has a question or report open for the human (`question`: the one a Reply addressed, else
+// its latest), the box is "Answer <unit>" and Enter answers it by its query id; words begun while one question was
+// open never answer another (module announce, the user's ruling 2026-12-17). Otherwise it is "Steer <unit>":
+// whether a steer can be sent is the server's flag (`can_steer`) and the run's state; a `/steer` typed in the
+// thread leaves its words for the box in `store/steerDraft` (row A).
+import { ArrowUp, ChevronRight, FileText, Megaphone, MessageSquare, Navigation, Sparkles, Wrench } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { errorText, steer } from '@/api/client'
+import { answer, errorText, steer } from '@/api/client'
 import { useSession } from '@/api/queries'
 import { Cost } from '@/common/Cost'
 import { withHarness } from '@/common/harness'
@@ -23,7 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { draftKey, useSteerDraft } from '@/store/steerDraft'
-import type { UnitSession, UnitSessionEntry, UnitSessionTurn, UnitSteer, UnitUpdate } from '@/types/api'
+import type { ConversationEntry, UnitSession, UnitSessionEntry, UnitSessionTurn, UnitSteer, UnitUpdate } from '@/types/api'
 import { isBox, type Segment } from '@/types/view'
 
 /** Segments as preformatted text: plain words as they read, boxes drawn (a tool's output is not markdown). */
@@ -180,12 +183,16 @@ function steerState(steer: UnitSteer): string {
   return steer.reason ? `Not delivered: ${steer.reason}` : 'Not delivered'
 }
 
-/** One steer the human sent this agent: its text, when it was sent, and where it stands (row H5). */
+/** One message the human sent this agent: its text, when it was sent, and where it stands (row H5); an
+ *  announcement reads as told to the whole team (module announce). */
 function SteerLine({ steer, now }: { steer: UnitSteer; now: number }) {
+  const told = steer.kind === 'announcement'
   return (
     <li className="rounded-lg border border-l-2 border-l-primary/50 bg-muted/30 px-3 py-2.5">
       <p className="mb-1 flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
-        <ArrowUp aria-hidden="true" className="size-3.5" /> You sent <Ago iso={steer.sent_at} now={now} />
+        {told
+          ? <><Megaphone aria-hidden="true" className="size-3.5" /> You told the team <Ago iso={steer.sent_at} now={now} /></>
+          : <><ArrowUp aria-hidden="true" className="size-3.5" /> You sent <Ago iso={steer.sent_at} now={now} /></>}
       </p>
       <p className="text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{steer.text}</p>
       <p className={cn('mt-1.5 text-[11.5px]', steer.state === 'not_delivered' ? 'text-destructive' : 'text-muted-foreground')}>
@@ -196,15 +203,15 @@ function SteerLine({ steer, now }: { steer: UnitSteer; now: number }) {
   )
 }
 
-/** The steers the human sent this agent, in the order sent, from the run's stream (the ledger): they stay when
- *  the panel closes or the page reloads. */
+/** What the human sent this agent (its steers, its copies of announcements), in the order sent, from the run's
+ *  stream (the ledger): they stay when the panel closes or the page reloads. */
 function Steers({ steers }: { steers: UnitSteer[] }) {
   const now = useNow()
   return (
-    <section aria-label="Steers you sent" className="space-y-3 px-4 pt-3 pb-1">
+    <section aria-label="What you sent" className="space-y-3 px-4 pt-3 pb-1">
       <div className="flex items-center gap-2 text-[10.5px] text-muted-foreground" aria-hidden="true">
         <span className="h-px flex-1 bg-border" />
-        <span>Steers you sent</span>
+        <span>What you sent</span>
         <span className="h-px flex-1 bg-border" />
       </div>
       <ul className="space-y-3">
@@ -355,11 +362,26 @@ function steerOff(unit: UnitUpdate, running: boolean): string {
   return `${unit.instance} cannot be steered now.`
 }
 
-function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; running: boolean }) {
+/** The words under the box: the run's reply to what it sent, or why nothing was sent. */
+type Said = { tone: 'ok' | 'error' | 'hint'; text: string }
+
+/** The unit's box: answers `question` (this unit's question or report awaiting the human) by its query id while
+ *  there is one, else steers the unit. `focus` changes when a Reply in the thread addressed this panel. */
+function SteerBox({ runId, unit, running, question, focus }: {
+  runId: string
+  unit: UnitUpdate
+  running: boolean
+  question?: ConversationEntry
+  focus?: number
+}) {
   const key = draftKey(runId, unit.instance)
+  const queryId = question?.query_id ?? null
   // words a `/steer` in the thread left for this unit: shown at once, taken from the store after the draw
   const [seeded] = useState(() => useSteerDraft.getState().drafts[key] ?? '')
   const [text, setText] = useState(seeded)
+  /** The question the box's words were begun against (null: none was open, or a `/steer` placed them), so words
+   *  answer only the question they were begun for. */
+  const typedFor = useRef<string | null>(null)
   const draft = useSteerDraft((s) => s.drafts[key])
   const box = useRef<HTMLTextAreaElement>(null)
   const fresh = useRef(true)
@@ -376,62 +398,96 @@ function SteerBox({ runId, unit, running }: { runId: string; unit: UnitUpdate; r
     // is added after what the box holds, and a `/steer <agent>` with no words wipes nothing
     const drawnWith = fresh.current && words === seeded
     fresh.current = false
+    // words a `/steer` placed were begun for no question
+    if (words && !drawnWith) typedFor.current = null
     // (a box already ending with the words, as React's development double mount hands them back, keeps them once)
     if (words && !drawnWith) setText((current) => (!current.trim() ? words : current.trimEnd().endsWith(words) ? current : `${current.trimEnd()}\n${words}`))
     box.current?.focus()
   }, [draft, key])
+  // a Reply in the thread addressed this box
+  useEffect(() => {
+    if (focus !== undefined) box.current?.focus()
+  }, [focus])
   const [busy, setBusy] = useState(false)
-  // the server's answer to the last steer, shown under the box (ok or refused)
-  const [reply, setReply] = useState<{ ok: boolean; text: string } | null>(null)
-  const reachable = running && unit.can_steer
-  const name = `Steer ${unit.instance}`
+  // the server's answer to the last answer or steer, or why nothing was sent, shown under the box
+  const [said, setSaid] = useState<Said | null>(null)
+  const report = question?.kind === 'report'
+  const reachable = queryId !== null || (running && unit.can_steer)
+  const name = `${queryId !== null ? 'Answer' : 'Steer'} ${unit.instance}`
   const send = async () => {
     const sent = text
     const t = sent.trim()
     if (!t || !reachable || busy) return
+    if (queryId !== null && typedFor.current !== queryId) {
+      // words begun for another question, or for none (a steer, a `/steer` draft): kept, not sent; the next Enter
+      // answers the one now open (review F3)
+      const another = typedFor.current !== null ? 'a new' : 'a'
+      typedFor.current = queryId
+      return setSaid({ tone: 'hint', text: report
+        ? `${unit.instance} filed ${another} report while you typed. Read it, then press Enter again to reply to it.`
+        : `${unit.instance} asked ${another} question while you typed. Read it, then press Enter again to answer it.` })
+    }
     setBusy(true)
-    setReply(null)
+    setSaid(null)
     try {
-      const answer = await steer(runId, { to: unit.instance, text: t })
-      setReply({ ok: answer.ok, text: answer.text })
+      const reply = queryId !== null
+        ? await answer(runId, { query_id: queryId, text: t })
+        : await steer(runId, { to: unit.instance, text: t })
+      setSaid({ tone: reply.ok ? 'ok' : 'error', text: reply.text })
       // emptied only when the server took it and the box still holds what was sent
-      if (answer.ok) setText((current) => (current === sent ? '' : current))
+      if (reply.ok) setText((current) => (current === sent ? '' : current))
     } catch (error) {
       // the words stay in the box
-      setReply({ ok: false, text: errorText(error) })
+      setSaid({ tone: 'error', text: errorText(error) })
     } finally {
       setBusy(false)
     }
   }
+  const placeholder = queryId !== null
+    ? report ? `Reply to ${unit.instance}'s report…` : `Answer ${unit.instance}'s question…`
+    : reachable ? `${name}…` : steerOff(unit, running)
+  const footer = queryId !== null
+    ? report ? `Enter replies to ${unit.instance}'s report${question?.version != null ? ` v${question.version}` : ''}` : `Enter answers ${unit.instance}'s question`
+    : reachable ? 'Guides the agent. It cannot be cited.' : ''
   return (
     <div className="shrink-0 border-t bg-background p-3">
-      <div className={cn('rounded-xl border bg-card shadow-xs focus-within:ring-2 focus-within:ring-ring/40', !reachable && 'opacity-60')}>
+      <div className={cn(
+        'rounded-xl border bg-card shadow-xs focus-within:ring-2 focus-within:ring-ring/40',
+        queryId !== null && 'border-status-waiting/60',
+        !reachable && 'opacity-60',
+      )}>
         <Textarea
           ref={box}
           aria-label={name}
           value={text}
           disabled={!reachable}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const value = e.target.value
+            if (text === '' && value !== '') typedFor.current = queryId
+            if (value === '') typedFor.current = null
+            setText(value)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
               void send()
             }
           }}
-          placeholder={reachable ? `${name}…` : steerOff(unit, running)}
+          placeholder={placeholder}
           rows={1}
           className="max-h-32 min-h-11 resize-none border-0 bg-transparent px-3 py-2.5 text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex items-center justify-between px-2 pb-2">
-          <span className="pl-1 text-[11px] text-muted-foreground">{reachable ? 'Guides the agent. It cannot be cited.' : ''}</span>
+          <span className="pl-1 text-[11px] text-muted-foreground">{footer}</span>
           <Button size="icon-sm" className="rounded-lg" disabled={!reachable || busy || !text.trim()} onClick={() => void send()} aria-label={name}>
             <ArrowUp />
           </Button>
         </div>
       </div>
-      {reply && (
-        <p role="status" className={cn('mt-1.5 px-1 text-[12px] [overflow-wrap:anywhere]', reply.ok ? 'text-muted-foreground' : 'text-destructive')}>
-          {reply.text}
+      {said && (
+        <p role="status" className={cn('mt-1.5 px-1 text-[12px] [overflow-wrap:anywhere]',
+          said.tone === 'ok' ? 'text-muted-foreground' : said.tone === 'hint' ? 'text-status-waiting-fg' : 'text-destructive')}>
+          {said.text}
         </p>
       )}
     </div>
@@ -468,7 +524,15 @@ function Header({ unit, running, cost }: { unit: UnitUpdate; running: boolean; c
   )
 }
 
-export function SessionPanel({ runId, unit, running }: { runId: string; unit: UnitUpdate; running: boolean }) {
+export function SessionPanel({ runId, unit, running, question, focus }: {
+  runId: string
+  unit: UnitUpdate
+  running: boolean
+  /** This unit's question or report awaiting the human, which the box answers (`questionOf`); none: it steers. */
+  question?: ConversationEntry
+  /** Changes when a Reply in the thread opened or addressed this panel: the box takes the focus. */
+  focus?: number
+}) {
   const session = useSession(runId, unit.instance)
   const tasks = tasksOf(session.data)
   const [tab, setTab] = useState<Tab>('activity')
@@ -513,7 +577,7 @@ export function SessionPanel({ runId, unit, running }: { runId: string; unit: Un
           <Details unit={unit} session={session} />
         </TabsContent>
       </Tabs>
-      <SteerBox key={unit.instance} runId={runId} unit={unit} running={running} />
+      <SteerBox key={unit.instance} runId={runId} unit={unit} running={running} question={question} focus={focus} />
     </div>
   )
 }

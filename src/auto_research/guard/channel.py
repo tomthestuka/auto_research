@@ -494,6 +494,10 @@ def coder_event(tools: Any) -> str | None:
     )
 
 
+#: The ledger summary of a human text a seat is shown, by inbox kind (the loop's default otherwise).
+_HUMAN_SUMMARY = {"steer": "{label} received a human steer", "announcement": "{label} received a human announcement"}
+
+
 class Inbox(Hook):
     """Every text the seat receives — a human steer or reply, another seat's message, the coder's
     question, a runtime notice — arrives through its inbox (E12), drained at each boundary and
@@ -528,7 +532,7 @@ class Inbox(Hook):
                          "shows each:\n" + "\n".join(f"- {f['handle']} {f.get('caption') or ''}".rstrip()
                                                       for f in named))
         return Injection(entry.kind, text, item=entry, figures=figures,
-                         summary=f"{label} received a human steer" if entry.kind == "steer" else None)
+                         summary=_HUMAN_SUMMARY.get(entry.kind, "").format(label=label) or None)
 
     def delivered(self, ctx: LoopContext, items: Sequence[Injection]) -> None:
         # Recorded shown first (``inbox.shown``, step 5 R2c), after the conversation's part: a fault

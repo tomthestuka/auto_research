@@ -48,7 +48,8 @@ the registry recorded anything, such as an empty brief or a call the door refuse
 requested, `job.task` asked, `job.refused` by rule, `job.answer` answered or failed, the rest open,
 `not_sent` likewise); channel texts by sender and receiver kind (`unit`, `human`, `coder`:
 `channel.message`, its `route: coder` the coder's; `channel.reply` human → its asker's kind (a seat
-or the coder) and an accepted `/steer` human → unit; `coder.ask_lead` coder → unit,
+or the coder) and an accepted `/steer` or announcement (`hitl.command.reply` `announce`, one per
+announcement) human → unit; `coder.ask_lead` coder → unit,
 `coder.ask_human` coder → human);
 `wait_for_reply` calls and the seconds they parked (call line to result line, only a result that
 opens `[waited `, so an interrupted call's answer adds no downtime); tokens and cost per instance
@@ -334,3 +335,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-17 — Row R3 (module ui_launch_nav): a `coder.tool_use` line carries `id` (the vendor's call id) and a `coder.tool_result` line
   `tool_use_id`; additive, no `LEDGER_FORMAT` bump. `summary` counts `*.tool_result` lines and reads neither field.
 - 2026-12-17 — Row H1 (module ui_harness): `RunMonitor.open_instance(runtime=)` adds `runtime` to `unit.spawn` (the unit's agent harness, `runtime_name`), so a resumed unit, which writes no `unit.turn.start`, still names it; additive, no `LEDGER_FORMAT` bump.
+- 2026-12-17 — Module announce: an accepted announcement counts as one human → unit message.

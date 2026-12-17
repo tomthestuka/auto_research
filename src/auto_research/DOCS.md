@@ -305,8 +305,10 @@ Async-first throughout ([CLAUDE.md §10](../../.claude/rules/testing.md#10-tech-
   and drained once by `drain_inbox(key)` (`drain_steer`, the `/steer` clear, returns the texts); `render()` (a
   written text's ⟦ ⟧ printed as [ ], `provenance.bindings.escape_reserved`; a report's or an answer's boxes kept) is the user
   turn the seat reads; `peek_inbox(key)` lists the waiting entries without draining them, and
-  `WAKING_KINDS` (`message`, `reply`, `steer`, `report`, `answer`, `alert`: a runtime notice that wakes, rendered
-  `[Notice]`, row 6a A) are the kinds a seat is resumed to read (D5;
+  `WAKING_KINDS` (`message`, `reply`, `steer`, `announcement`, `report`, `answer`, `alert`: a runtime notice that
+  wakes, rendered `[Notice]`, row 6a A; `announcement`, `ANNOUNCEMENT`, the human's word to the whole team, one put
+  per unit by `hitl.commands.announce_command`, rendered `[Announcement from the human to the whole team]`, its ⟦ ⟧
+  printed as [ ] as a steer's) are the kinds a seat is resumed to read (D5;
   `agents/DOCS.md` `TurnOutcome`, `hitl/DOCS.md` `wake`). `request_stop` (and `fail`, setting `fatal`)
   halts every open coding session before any await (`authoring_sessions`, each `AuthoringSession.halt(self)`, a gate it stops ending its call as the stop's cancel does:
   its CI runs stopped, its coder interrupted and sent nothing new; its close stays with the stop's
@@ -673,3 +675,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-16 — Module colead_shell, stop join fix: `request_stop` and `fail` pass the run's control to each session's halt (`AuthoringSession.halt(control)`), at whose stop a gate the halt ends holds.
 - 2026-12-16 — `run_access.rows_from(..., needles=)`: a filtered read of a ledger's new lines (`read_rows`' own filter).
 - 2026-12-17 — Row H6 (module ui_harness): `RunControl.clear_inboxes(reason=)` clears every pending inbox, each recorded `inbox.cleared`; a finished run calls it before its units end (`graph.runtime.end_units`).
+- 2026-12-17 — Module announce: inbox kind `announcement` (`run_control.ANNOUNCEMENT`, in `WAKING_KINDS`), rendered as the human's word to the whole team.
