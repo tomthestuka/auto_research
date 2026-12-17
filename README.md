@@ -33,22 +33,23 @@
 ## Follow any number back to the data
 
 Every value in the report sits in a box. Tap it, and the report shows its whole chain, step by step. This one is
-from a real run's report, a limit on the magnetic field in the corona of the black-hole binary Cyg X-1:
+from a real run's report: a limit on the magnetic field along the line of sight (B∥) in the corona of the
+black-hole binary Cyg X-1, from IXPE (an X-ray polarimetry satellite) data in the HEASARC archive:
 
 ```
-B∥ < 1.45 × 10⁶ G                    evidence
-  ← rm_to_b_parallel        toolkit @ c461447 · environment ar-faraday · τ = 2.1, a recorded choice
-  ← thermal_rm_suppression  toolkit @ c461447 · coronal temperature 100 keV
-  ← faraday_rm_fit          toolkit @ 9f9d159 · |RM| < 8.43 × 10¹⁷ rad m⁻² at 90%
-  ← ixpe_polarization_cube  toolkit @ 9f9d159 · seven energy bands, 2–8 keV
-  ← IXPE 01002901           data store · 18 objects · each version pinned, sha256 checked
-  ← HEASARC archive         fetched by the toolkit's acquire tool
+B∥ < 1.45 × 10⁶ G                evidence
+← rm_to_b_parallel               toolkit @ c461447 · environment ar-faraday · τ = 2.1, chosen
+  ← faraday_rm_fit               toolkit @ 9f9d159 · |RM| < 8.43 × 10¹⁷ rad m⁻² at 90%
+    ← ixpe_polarization_cube     toolkit @ 9f9d159 · seven energy bands, 2–8 keV
+      ← IXPE 01002901            data store · 18 objects · each version pinned, sha256 checked
+        ← HEASARC archive        fetched by the toolkit's acquire tool
+  ← thermal_rm_suppression       toolkit @ c461447 · coronal temperature 100 keV
 ```
 
 The chain ends in **a maintained data store**, not in a file someone happened to have:
-- raw data and every product are **versioned**, and every read is pinned to a version;
-- the store is **checked by hash**: an edited, orphaned or failed product is **flagged**, and anything computed from
-  it inherits the flag;
+- raw data and every result made from it are **versioned**, and every read is pinned to a version;
+- the store is **checked by hash**: an edited, orphaned or failed result is **flagged** as suspect, and anything
+  computed from it inherits the flag;
 - only you clear a flag; each agent reads and writes with **its own key**.
 
 A number an agent only typed stays plain text. It is never boxed, and nothing in the report rests on it.
@@ -70,7 +71,7 @@ hash), the same arguments.
 
 ```python
 # Reproduce lhs_pa_energy:r12: research_toolkit.faraday_utils.rm_to_b_parallel
-# toolkit at commit c4614474ec41; each earlier result re-read and checked against its sha256
+# (abridged) toolkit at commit c4614474ec41; each earlier result re-read and checked against its sha256
 from faraday_utils.lib.faraday import rm_to_b_parallel
 args = _ref(json.loads('{"rm_rad_m2": {"$ref": "lhs_pa_energy:r2#/rm_abs_upper_limit_rad_m2/0"}, '
                        '"suppression_factor": {"$ref": "lhs_pa_energy:r8#/suppression_factor/1"}, "tau": 2.1}'))
@@ -95,16 +96,17 @@ from the same page; closing the browser leaves the run running.
 
 We learned most of this by watching our own agents. Three stories:
 
-> **The numbers that were only read.** We checked 93 reports and found 137 numbers "backed" by nothing more than a
-> file the agent had opened. That is why a number now counts only if a tool computed it and its chain reaches the
-> data store. Reading something is how an agent looks around, not proof.
+> **The numbers that were only read.** We checked 93 reports and found 137 numbers "backed" by nothing more than
+> something the agent had looked at: a file it opened, a search, a web page. That is why a number now counts only
+> if a tool computed it and its chain reaches the data store. Reading something is how an agent looks around, not
+> proof.
 
 > **The review that changed its mind.** A reviewer agent read a new tool and said no. One more question was asked
 > of it afterwards, it answered yes, and the tool went in. Now a review counts only if the reviewer files it
 > itself, and a review that never gets filed counts as a no.
 
-> **The finished work we threw away.** An agent reproduced all 14 numbers from a published paper. Eighteen seconds
-> later it wrote one short sentence, and our code took that as "done" and dropped the report. Now an agent is
+> **The finished work we threw away.** An agent finished reproducing all 14 numbers it was asked for. Eighteen
+> seconds later it wrote one short sentence, and our code took that as "done" and dropped the report. Now an agent is
 > finished only when it says so, by filing its report.
 
 ## How it works
