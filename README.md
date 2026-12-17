@@ -1,16 +1,13 @@
 # auto_research
 
-**Ask a research question. A team of AI agents reads the papers, analyses archival data with tested tools, writes
-the tools it lacks, and reports back. Every computed number in the report can be followed back to the stored data
-it came from, and re-run.**
+A team of AI agents that takes a research question, reads the papers, analyses archival data with tested tools,
+writes the tools it lacks, and reports back, with every computed number traceable to the stored data it came from.
 
-<p>
-  <a href="#a-real-run">A real run</a> ·
-  <a href="#follow-a-number-back-to-the-data">Follow a number back</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#try-it">Try it</a> ·
-  <a href="docs/GUIDE.md">Guide</a>
+<p align="center">
+  <img alt="A sentence from a report the system wrote: the hard-state line-of-sight field is below 1.45×10⁶ to 2.24×10⁶ G, each limit in a green box. A line runs from the first box to its popover: the full value 1449365.89, the Evidence class, the tool call that computed it (faraday_utils.rm_to_b_parallel at toolkit commit c4614474ec41, in environment ar-faraday, with its arguments and the earlier results they came from), and a button that copies code to reproduce it." src="docs/assets/run-hero.png" width="640">
 </p>
+
+<p align="center"><sub>A sentence from a real report, and what you see when you tap its first number.</sub></p>
 
 ## What it does
 
@@ -33,10 +30,6 @@ The polarization angle (PA) is measured by NASA's Imaging X-ray Polarimetry Expl
 magnetized plasma turns it by RM·λ², where λ is the photon wavelength and RM, the rotation measure, is proportional to the
 integral of electron density times the field along the line of sight; τ is the plasma's Thomson optical depth.
 
-<p align="center">
-  <img alt="The whole team of the run in the browser, top-down: the reviewer; the coordinating analyst and the librarian under it; then the coordinating analyst's ten coding links, each with its reviewer under it, and its three analysts; beside the map, the conversation with the reviewer's report, its computed values in green boxes." src="docs/assets/run-team.png" width="960">
-</p>
-
 **What the team did.** The librarian read ten papers, among them the cited one and the published IXPE measurements
 of the black-hole binary Cyg X-1. The coordinating analyst started three analysts: one fetched two soft-state IXPE
 observations of Cyg X-1 from NASA's high-energy astrophysics archive (HEASARC) into the store, one analysed the hard-state observation, and one
@@ -45,6 +38,10 @@ branch: six new tools (a background-subtracted polarization cube in energy bands
 PA(E) = PA∞ + RM·λ², the conversion from rotation measure to a field limit, the relativistic suppression of the
 Faraday coefficient, the rotation equivalent to a rotation measure, and the plot of PA and polarization degree
 against energy) and three fixes to the archive download tool.
+
+<p align="center">
+  <img alt="The whole team of the run in the browser, top-down: the reviewer; the coordinating analyst and the librarian under it; then the coordinating analyst's ten coding links, each with its reviewer under it, and its three analysts; beside the map, the conversation with the reviewer's report, its computed values in green boxes." src="docs/assets/run-team.png" width="960">
+</p>
 
 **What the reviewers caught.** Link 2, the first Faraday fit, never landed. Its reviewer, an OpenAI model reading
 code a DeepSeek model wrote, rejected it three times. An angle is only defined modulo 180°, and the fit "unwrapped"
