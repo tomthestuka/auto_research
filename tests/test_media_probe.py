@@ -183,3 +183,26 @@ def test_an_unwritable_runtime_dir_is_reported_with_the_checklist(tmp_path, monk
     out = capsys.readouterr().out
     assert "preflight reported issues:" in out and "[setup_ledger] the setup ledger could not be written" in out
     assert "Permission denied" in out and "(ledger not written)" in out
+
+
+@pytest.mark.xfail(strict=True, reason="small_defects row 5: member_media is not run after a failed check")
+def test_a_failed_required_env_sends_no_paid_request(tmp_path, monkeypatch, capsys):
+    """Installer audit (2026-12-17, run1.log): ``required_env`` failed and ``member_media`` still sent every member its
+    image and PDF. The paid check carries the checklist's not-run-after-failure marker: once ``required_env`` has
+    failed (a literature key missing; the members' own key set, so the probe could reach the vendor), no request is
+    sent and its line says it was not sent, naming the failed check. The checks are the ones production registers."""
+    from auto_research.preflight import Preflight, PreflightError, build_default_preflight
+
+    _configure(tmp_path, monkeypatch, reviewer_model="fake")
+    _Vendor.refuse_files_for = None
+    monkeypatch.setattr("auto_research.env._ENV_FILE", tmp_path / "absent.env")
+    for key in ("ADS_DEV_KEY", "ADS_API_TOKEN", "TAVILY_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    registered = dict(build_default_preflight()._checks)
+    checks = Preflight()
+    for name in ("required_env", "member_media"):
+        checks.register(name, registered[name])
+    with pytest.raises(PreflightError, match=r"\[required_env\]"):
+        asyncio.run(checks.run_checklist())
+    assert _Vendor.requests == []
+    assert "member_media … not sent: an earlier check failed (required_env)" in capsys.readouterr().out
