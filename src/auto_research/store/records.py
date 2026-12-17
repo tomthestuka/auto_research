@@ -23,7 +23,9 @@ change to the call, and its reads are the call's pinned ``record`` arguments. Th
 assumption is the runtime's today (a unit's loop runs its calls in turn); the bracket's lock makes it
 explicit, so two overlapping calls of one unit queue instead of sharing a window. A process that
 outlives its call (a killed tool's child) writes into the next call's window: the reconciler's sweep
-(item S6) is the check for that.
+(item S6) is the check for that. A claim does not outlive the call that opened it: at each call's close
+the unit's catalog login gives up every claim it still holds (``StoreRecords._release``), so a call
+the sandbox killed before its helper's own ``fail`` ran leaves no live claim a retry would renew.
 
 Server-specific code is the access-log reader (``versitygw`` writes AWS's server-access-log format);
 everything else uses the S3 contract only.
@@ -57,6 +59,8 @@ READ_OPS = frozenset({"s3_GetObject"})
 _SUMMARY_MAX = 12
 #: Chunk size for hashing a version's bytes.
 _CHUNK = 1 << 20
+#: The reason a call's close records when it gives up a claim the call left held (``catalog.fail``).
+RELEASE_REASON = "the call that claimed it ended without a commit"
 
 _PREFIX = re.compile(r"^(\S+) (\S+) \[[^\]]*\] (\S+) (\S+) (\S+) (\S+) (.*)$")
 _URI = re.compile(r" (/\S*) (\d{3}) ")
@@ -284,10 +288,13 @@ class StoreRecords:
     (:func:`writable_area`); ``stores``: the declared stores (default: ``store.config.stores()``);
     ``reconciler``: the runtime's own reconciler login (``store.keys.Credentials``, its ``store`` and
     ``dsn()``), through which this view reads that store's catalog and stamps flags; a store without
-    one is read with the admin role (a test, the CLI)."""
+    one is read with the admin role (a test, the CLI); ``producer``: the unit's own catalog login
+    (``store.keys.Credentials``) when it is a producer, through which each call's close gives up the
+    claims the call left held (:meth:`_release`); none, no release (a reader, a test, the CLI)."""
 
     def __init__(self, *, agent: str, run: str, writable: Iterable[Area] = (),
-                 stores: Sequence[Any] | None = None, reconciler: Any | None = None) -> None:
+                 stores: Sequence[Any] | None = None, reconciler: Any | None = None,
+                 producer: Any | None = None) -> None:
         from auto_research.store import config
 
         self.agent, self.run = agent, run
@@ -301,7 +308,7 @@ class StoreRecords:
         self._clients_lock = threading.Lock()
         self._lock: asyncio.Lock | None = None
         self._keys: dict[str, set[str]] = {}  # the unit's keys per store, as last read from the catalog
-        self.reconciler = reconciler
+        self.reconciler, self.producer = reconciler, producer
         #: stamps that failed, retried with the next one: (store, objects, flags, receipt, window)
         self._unstamped: list[tuple] = []
 
@@ -491,6 +498,37 @@ class StoreRecords:
             self._record_reads(io, windows, given)
         except Exception as exc:  # noqa: BLE001 — recording never ends the call; it marks what it lost
             io.unverified(f"the store records after the call could not be read ({type(exc).__name__}: {exc})")
+        if self.producer is not None:
+            try:
+                self._release()
+            except Exception as exc:  # noqa: BLE001 — kept: the next call's close gives the claims up
+                io.notes.append(f"the claims this call left held in the store {self.producer.store}'s catalog "
+                                f"could not be given up yet ({type(exc).__name__}: {exc}); the runtime gives "
+                                "them up after the next call")
+
+    def _release(self) -> None:
+        """Give up, as the unit's own login, every product of its store still ``claimed`` by it
+        (``catalog.fail``, :data:`RELEASE_REASON`). The unit runs one call at a time (the bracket's lock),
+        so every claim its login holds at a call's close belongs to an ended call: one the sandbox killed
+        before its helper's own ``fail`` ran, or one an earlier close could not give up. A fail refused
+        because the product is no longer claimed or no longer this login's (a commit that landed first,
+        a takeover) is skipped; any other refusal, and a catalog that does not answer, raises."""
+        import psycopg
+
+        from auto_research.store import catalog
+
+        with catalog.connect(self.producer.dsn(), autocommit=True) as conn:
+            held = [row[0] for row in conn.execute(
+                "SELECT recipe_hash FROM catalog.product WHERE state = 'claimed' AND owner = %s ORDER BY recipe_hash",
+                (self.agent,)).fetchall()]
+            for recipe_hash in held:
+                try:
+                    conn.execute("SELECT catalog.fail(%s, %s)", (recipe_hash, RELEASE_REASON))
+                except (psycopg.errors.InvalidParameterValue, psycopg.errors.InsufficientPrivilege):
+                    still = conn.execute("SELECT state, owner FROM catalog.product WHERE recipe_hash = %s",
+                                         (recipe_hash,)).fetchone()
+                    if still is not None and tuple(still) == ("claimed", self.agent):
+                        raise
 
     def _catalog(self, store: str) -> Any:
         """An autocommit connection to ``store``'s catalog through :meth:`_dsn` (``catalog.connect``)."""

@@ -644,12 +644,14 @@ def store_records(credentials: Any, reconciler: Any | None = None) -> Any:
     """The unit's view of the store's records (``store.records.StoreRecords``, S5) for its tool
     calls: its keys named by principal and run, its writable area the store's buckets when it is a
     producer, none when a reader; ``reconciler``: the runtime's own reconciler login to that store
-    (:func:`run_reconciler`), through which the view reads the catalog and stamps flags."""
+    (:func:`run_reconciler`), through which the view reads the catalog and stamps flags; a producer's
+    own login gives up, at each call's close, the claims the call left held."""
     from auto_research.store.records import StoreRecords, writable_area
 
-    writable = writable_area([credentials.store]) if credentials.role_class == "producer" else ()
+    producer = credentials if credentials.role_class == "producer" else None
+    writable = writable_area([credentials.store]) if producer is not None else ()
     return StoreRecords(agent=credentials.principal, run=credentials.run, writable=writable,
-                        reconciler=reconciler)
+                        reconciler=reconciler, producer=producer)
 
 
 def run_reconciler(keys: Any, store: str) -> Any | None:
