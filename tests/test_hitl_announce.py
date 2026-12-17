@@ -315,7 +315,7 @@ def test_an_announcement_that_fails_in_the_connector_is_logged(caplog):
 
     with caplog.at_level(logging.WARNING, logger="auto_research.hitl.telegram"):
         asyncio.run(go())
-    assert any("Telegram announcement failed" in r.getMessage() for r in caplog.records), caplog.records
+    assert any("Telegram message not passed on" in r.getMessage() for r in caplog.records), caplog.records
     assert all(inbox == [("announcement", "Keep going.")] for inbox in _kinds(control).values())
 
 
@@ -637,3 +637,27 @@ def test_a_terminal_question_answered_from_the_ui_hands_the_terminal_to_the_next
     assert waiting == ["Q1"] and handed == ["Q1", "Q2"], (waiting, handed)
     assert (first.answer, first.source) == ("from the UI", "ui")
     assert (second.answer, second.source) == ("typed", "cli")
+
+
+def test_a_late_reply_to_a_question_no_roster_unit_asked_is_refused_and_the_human_told():
+    """A late reply-to the launch ping (asked by no unit of the roster) is refused by the one steer path, its refusal
+    posted as is; nothing reaches any agent."""
+    from auto_research.hitl.telegram import TelegramHandler
+
+    async def go():
+        control = RunControl()
+        app = FakeTelegramApp()
+        handler = TelegramHandler(app=app, chat_id="555")
+        handler.attach_commands(_context(control))
+        task, question_id = await _open_question(handler, "preflight")
+        handler.on_message(_update("ok", reply_to=question_id))
+        await asyncio.wait_for(task, 5)
+        before = len(app.bot.sent)
+        handler.on_message(_update("still there?", reply_to=question_id))
+        await _settled(handler)
+        return _kinds(control), app.bot.sent[before:]
+
+    inboxes, sent = asyncio.run(go())
+    assert all(inbox == [] for inbox in inboxes.values()), inboxes
+    (told,) = [m["text"] for m in sent]
+    assert "No unit named" in told and "preflight" in told, told

@@ -325,11 +325,16 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   **Multi-question ready:** `_pending` maps every posted `message_id → Future`, so a Telegram
   **reply-to** (`reply_to_message.message_id`) routes to the right pending query even with several open
   (future parallel analysts). **Only an explicit reply answers** (user ruling 2026-12-17): `_route` returns the
-  open question a reply-to names (any chunk of it), else nothing; any other text (a plain message, or a reply
-  to a message that is no open question) is the human's announcement to the whole team (`_announce`, in a task
-  of its own kept in `_tasks`, which `aclose` cancels and whose failure is logged, `_announce_done`:
-  `commands.announce_command(ctx, text, source="telegram")`, its reply posted; an edit to an announced
-  message, `_announced`, last 200 ids, gets "Edits are not passed on; send a new message."); before the run
+  open question a reply-to names (any chunk of it), else nothing; any other text is passed on (`_pass_on`, in
+  a task of its own kept in `_tasks`, which `aclose` cancels and whose failure is logged, `_pass_on_done`), its
+  outcome posted: **a reply-to a closed question** (answered, from the UI too, or timed out; main's ruling
+  (b) 2026-12-17) goes to the agent that asked it as a steer, `commands.steer_command(ctx, asker, text,
+  source="telegram")`, recorded as a UI steer is, its refusal posted as is (an asker off the roster: the coder,
+  the launch ping; one a parent stopped); `__call__`'s close maps each of the question's message ids, every
+  chunk and file message, to `HumanQuery.asked_by` (`_closed`, last 200); anything else (a plain message, a
+  reply to a message that is no question) is the human's announcement to the whole team,
+  `commands.announce_command(ctx, text, source="telegram")`; an edit to a message passed on (`_passed_on`,
+  last 200 ids) gets "Edits are not passed on; send a new message."; before the run
   wired its command context the human is told the message reached nobody: with a question open (the launch
   ping is asked then), that a reply to the question answers it (long-press it, then Reply); else to send it
   again shortly. **Sending** (`_send_md`):
@@ -462,7 +467,8 @@ protocol, §7).
   then HTML); registers no pending question, so a reply to it answers nothing. Called by E12's seat
   router for each seat-to-seat text when `orchestration.yaml: channel_mirror` is on.
 - Unrouted Telegram messages — a text, file or album replying to no open question answers nothing:
-  its words are announced to the team (`_announce`), its files are not passed on and the human is told so
+  its words are passed on (`_pass_on`: to the asker of a closed question its reply-to names, else announced
+  to the team), its files are not passed on and the human is told so
   once (`_unrouted_files`; an album once, `_unrouted_albums`). Slack and WhatsApp are not pursued and still
   answer the single open question with a plain reply.
 
@@ -560,3 +566,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-17 — Module announce, UI socket: `POST /announce {text}` → `announce_command` (source `ui`), echoed to the run's channel in the background (`hitl.echo_error` when the echo fails).
 - 2026-12-17 — Module announce review: each put re-reads a parent's stop, the reply line's `to` naming only the units put; on Telegram a plain message before the run takes messages, with a question open, is told to reply to it; a failed announcement task is logged; an edit to an announced message gets a notice; docstrings say reply-to only.
 - 2026-12-17 — Module announce (main's ruling (d)): the terminal shows and answers one question at a time, in the order asked, each window from when it is shown; a UI answer frees it for the next (residual: a line typed for the question just answered from the UI answers the next one).
+- 2026-12-17 — Module announce (main's ruling (b)): a Telegram reply-to a closed question (answered, from the UI, or timed out) reaches its asker as a steer through `steer_command`, a refusal posted as is; `_closed` maps each closed question's message ids to its asker; `_announce` became `_pass_on`.
