@@ -2620,8 +2620,8 @@ class AuthoringSession:
         killed; a queued one runs nothing), its candidate-environment tools are closed (a solve or
         build under way is killed), and from then on ``run_ci`` and the environment tools answer
         ``guard.stop.NOT_RUN`` and record no ``coder.ci.start``. The coder's program is interrupted
-        (``CodingPipeline.interrupt``, scheduled, never awaited: its turn in flight ends, so it makes no
-        further model request), then its drive is cancelled. The disconnect, the tree's reset and the
+        (``CodingPipeline.interrupt``, started eagerly so it reads the turn in flight inside this call, never
+        awaited: its turn in flight ends, so it makes no further model request), then its drive is cancelled. The disconnect, the tree's reset and the
         patch stay with :meth:`aclose`, in the run's teardown."""
         if self._halted:
             return
@@ -2635,9 +2635,13 @@ class AuthoringSession:
                 runner.stop()
             if getattr(self, "_env_tools", None) is not None:
                 self._env_tools.close()
-            # The interrupt's task is made before the drive's cancel is sent: its first step (reading
-            # the turn in flight) runs before the drive's cancel ends that turn on our side.
-            self._interrupting = asyncio.get_running_loop().create_task(self._interrupt_coder())
+            # The interrupt's task starts eagerly (``eager_start``, Python 3.12): its first step, the
+            # backend reading the turn in flight, runs here, inside halt, before the drive's cancel is
+            # sent. A lazily scheduled task would run after a drive wake-up already queued on the loop
+            # (the coder's reply just arrived), whose cancel ends the turn on our side and so leaves the
+            # interrupt nothing to read.
+            self._interrupting = asyncio.Task(self._interrupt_coder(), loop=asyncio.get_running_loop(),
+                                              eager_start=True)
             task = getattr(self, "_drive_task", None)
             if task is not None and not task.done():
                 task.cancel()
