@@ -697,6 +697,71 @@ def test_a_stop_interrupts_the_coders_turn_in_flight_and_starts_no_other(runtime
     assert status != "working", status
 
 
+@pytest.mark.parametrize("runtime", [
+    pytest.param("claude-agent-sdk", marks=pytest.mark.xfail(
+        strict=True, reason="row H1: the interrupt reads the turn after a queued drive wake-up")),
+    "openai-codex",  # a guard: the fake Codex turn's reads are threads, so this window does not open on it
+])
+def test_a_stop_landing_while_the_coders_reply_wakes_the_drive_still_interrupts_its_turn(
+        runtime, tmp_path, monkeypatch):
+    """The window the loaded suite hit: the coder's program has just answered a step of its turn, so the
+    drive's wake-up is queued on the loop, when the run's stop request reaches the session. The halt reads the turn
+    in flight before the drive's cancel can end it on our side (``AuthoringSession.halt``), so the
+    program is interrupted all the same. The loop is held past the fake's 5 ms read step, then yields
+    twice, so the drive's wake-up is queued ahead of the stop; the bound is a hang guard."""
+    from auto_research.models.types import RoleModelConfig
+    from tests.doubles import fake_coder
+    from tests.invariants.drivers import open_run
+    from tests.test_merge_flow import _direct_session, _git, _toolkit_repo
+
+    member = {"claude-agent-sdk": RoleModelConfig(name="c", provider="anthropic", model="claude-sonnet-5",
+                                                  harness="claude-agent-sdk"),
+              "openai-codex": RoleModelConfig(name="c", provider="openai", model="gpt-5.6-terra",
+                                              harness="openai-codex")}[runtime]
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    program = fake_coder(monkeypatch)
+    program.release.clear()
+    repo = _toolkit_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "ai")
+    session = _direct_session(tmp_path, repo, coder=member, sdk_client_factory=None)
+
+    async def go():
+        async with open_run(tmp_path / "run") as run:
+            run.control.authoring_sessions["analyst_lead/link1"] = session
+            release = asyncio.Event()
+
+            async def held_step():  # the stop's step is held, so the window stays open
+                await release.wait()
+
+            run.control.add_stop_step(held_step)
+            try:
+                session.start_drive("Build the tool the brief names.")
+                async with asyncio.timeout(30):  # a hang guard
+                    while not program.reading.is_set():
+                        await asyncio.sleep(0.01)
+                time.sleep(0.05)  # the fake's read step comes due while the loop is held
+                await asyncio.sleep(0)  # the loop's next pass runs its due timer after this task's step,
+                await asyncio.sleep(0)  # so on the pass after, the drive's wake-up is queued ahead of it
+                # The stop request itself (``RunControl.request_stop``, which ``/stop`` reaches after
+                # recording the command): the command's own awaits would let the queued wake-up run first.
+                run.control.request_stop("human /stop", by="human")
+                try:
+                    async with asyncio.timeout(5):  # a hang guard
+                        while "interrupted" not in program.log:
+                            await asyncio.sleep(0.01)
+                except TimeoutError:
+                    pass
+                return list(program.log)
+            finally:
+                run.control.authoring_sessions.pop("analyst_lead/link1", None)
+                await session.aclose()
+                program.release.set()
+                release.set()
+
+    log = asyncio.run(go())
+    assert "interrupted" in log, log
+
+
 def test_after_a_halt_the_coders_tools_that_start_work_run_nothing(tmp_path, monkeypatch):
     """A halted session (the run's stop, ``AuthoringSession.halt``) answers each escalation tool that
     starts work "not run: the run is stopping", through the server the coder calls, and runs none."""
