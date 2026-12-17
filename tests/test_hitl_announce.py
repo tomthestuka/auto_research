@@ -80,8 +80,6 @@ async def _open_question(handler, asked_by: str = "a1"):
 # ── the run's team, end to end ─────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A1+A2: no announcement path yet; a plain message with nothing "
-                                       "open is dropped")
 def test_a_plain_telegram_message_with_nothing_open_reaches_every_team_agent_and_no_coding_link_member(tmp_path):
     """The run as production wires it, a coding link's co-lead open on the ledger: a plain Telegram message with no
     question open is one announcement, put in the inbox of every live team unit and the overseer, all under one
@@ -126,7 +124,6 @@ def test_a_plain_telegram_message_with_nothing_open_reaches_every_team_agent_and
 # ── Telegram: only an explicit reply answers ───────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A2: a plain message answers the single open question today")
 def test_a_plain_telegram_message_with_one_question_open_is_announced_and_leaves_the_question_open():
     from auto_research.hitl.telegram import TelegramHandler
 
@@ -147,8 +144,6 @@ def test_a_plain_telegram_message_with_one_question_open_is_announced_and_leaves
     assert all(inbox == [("announcement", "Also report the ratio.")] for inbox in inboxes.values()), inboxes
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A2: two open questions refuse a plain message today "
-                                       "(the ambiguity notice), announcing nothing")
 def test_a_plain_telegram_message_with_two_questions_open_is_announced():
     from auto_research.hitl.telegram import TelegramHandler
 
@@ -192,8 +187,6 @@ def test_a_telegram_reply_to_a_question_answers_it_and_announces_nothing():
     assert all(inbox == [] for inbox in inboxes.values()), inboxes
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A2: a plain message before the run wired its commands is "
-                                       "dropped silently today")
 def test_a_plain_telegram_message_before_the_run_takes_messages_is_told_not_dropped():
     """No command context yet (the run is starting): the human is told the words reached nobody."""
     from auto_research.hitl.telegram import TelegramHandler
@@ -209,7 +202,6 @@ def test_a_plain_telegram_message_before_the_run_takes_messages_is_told_not_drop
     assert len(sent) == 1 and "nobody" in sent[0]["text"].lower(), sent
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A2: a caption sent with no reply-to is dropped today")
 def test_a_file_sent_without_a_reply_announces_its_caption_and_says_files_go_with_a_reply():
     """Files are an answer's (they become receipts of the asker's reply): sent without a reply-to, the caption is
     announced and the human is told the files reach an agent only as a reply to its question."""
@@ -232,7 +224,6 @@ def test_a_file_sent_without_a_reply_announces_its_caption_and_says_files_go_wit
 # ── the announcement itself ────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A1: no announce_command yet")
 def test_an_announcement_skips_a_unit_a_parents_stop_ended_and_reaches_the_overseer():
     from auto_research.hitl.commands import announce_command
 
@@ -249,7 +240,6 @@ def test_an_announcement_skips_a_unit_a_parents_stop_ended_and_reaches_the_overs
     assert overseer == [("announcement", "Wrap up by noon.")]
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A1: no announce_command yet")
 def test_an_empty_announcement_is_refused_and_puts_nothing():
     from auto_research.hitl.commands import announce_command
 
@@ -263,7 +253,6 @@ def test_an_empty_announcement_is_refused_and_puts_nothing():
     assert all(inbox == [] for inbox in inboxes.values())
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A1: /steer all queues steers, not one announcement")
 def test_steer_all_is_the_announcement():
     """One path: ``/steer all <text>`` is the announcement (the same recipients, kind and ledger lines)."""
     from auto_research.hitl.commands import dispatch_command
@@ -278,7 +267,6 @@ def test_steer_all_is_the_announcement():
     assert all(inbox == [("announcement", "Wrap up.")] for inbox in inboxes.values()), inboxes
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A1: no announcement kind yet")
 def test_an_announcement_reads_as_the_humans_word_to_the_team_and_wakes_like_a_steer(tmp_path):
     """The agent reads it as the human's word to the whole team; it wakes a seat as a steer does (a kind that
     resumes a filed seat, and the event a ``wait_for_reply`` watches); a seat in a new process keeps it in its
@@ -316,7 +304,6 @@ def runtime(monkeypatch):
     shutil.rmtree(root, ignore_errors=True)
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A3: the socket has no /announce")
 def test_the_socket_announces_through_the_one_announce_path(runtime):
     import httpx
 
@@ -351,8 +338,6 @@ def test_the_socket_announces_through_the_one_announce_path(runtime):
 # ── the run view ───────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(strict=True, reason="announce row A4: the fold keeps neither the announce line nor the words "
-                                       "per agent")
 def test_the_run_view_shows_an_announcement_in_the_thread_and_queued_on_each_agent(tmp_path):
     """The thread holds the human's announcement (a human line, command ``announce``, the words); each agent's
     panel lists it among the words the human sent it, kind ``announcement``, queued until its next step shows it."""

@@ -21,7 +21,7 @@ beforeEach(() => {
 })
 
 describe('module announce — the dock tells the team, a reply answers its asker', () => {
-  test.fails('N1 with nothing open the dock box announces the words to the team', async () => {
+  test('N1 with nothing open the dock box announces the words to the team', async () => {
     const { conn, user } = await openRun('/runs/r-live')
     conn.send('conversation', 300, { ...question, open: false })
     await user.type(await message(), 'Use the 2-8 keV band.{Enter}')
@@ -29,7 +29,7 @@ describe('module announce — the dock tells the team, a reply answers its asker
     expect(within(await conversation()).queryByText(/Nothing is waiting/)).not.toBeInTheDocument()
   })
 
-  test.fails('N2 with a question open the dock box still announces and answers nothing', async () => {
+  test('N2 with a question open the dock box still announces and answers nothing', async () => {
     const { user } = await openRun('/runs/r-live')
     await within(await conversation()).findByText(/Which energy band/)
     await user.type(await message(), 'Keep going.{Enter}')
@@ -37,12 +37,12 @@ describe('module announce — the dock tells the team, a reply answers its asker
     expect(answered()).toHaveLength(0)
   })
 
-  test.fails('N3 the dock box says it tells the team', async () => {
+  test('N3 the dock box says it tells the team', async () => {
     await openRun('/runs/r-live')
     await waitFor(async () => expect(await message()).toHaveAttribute('placeholder', expect.stringMatching(/^Tell the team/)))
   })
 
-  test.fails('N4 a waiting question carries Reply: it opens the asker\'s panel, whose box answers that question', async () => {
+  test('N4 a waiting question carries Reply: it opens the asker\'s panel, whose box answers that question', async () => {
     viewport(1440)
     const { user } = await openRun('/runs/r-live')
     const conv = await conversation()
@@ -67,7 +67,7 @@ describe('module announce — the dock tells the team, a reply answers its asker
     expect(answered()).toHaveLength(0)
   })
 
-  test.fails('N6 words begun for one question never answer the next one the agent asks', async () => {
+  test('N6 words begun for one question never answer the next one the agent asks', async () => {
     viewport(1440)
     const { conn, user } = await openRun('/runs/r-live?unit=reviewer')
     const panel = await screen.findByRole('region', { name: 'Session reviewer' })
@@ -95,7 +95,7 @@ describe('module announce — the dock tells the team, a reply answers its asker
     expect(within(conv).queryByRole('button', { name: /^Reply to/ })).not.toBeInTheDocument()
   })
 
-  test.fails('N8 an announcement stands in the thread as the human\'s words to the team', async () => {
+  test('N8 an announcement stands in the thread as the human\'s words to the team', async () => {
     const { conn } = await openRun('/runs/r-live')
     conn.send('conversation', 400, { seq: 400, kind: 'notice', sender: 'human', at: '2026-12-07T11:00:00Z', source: 'telegram',
       command: 'announce', to: null, text: plain('Wrap up by noon.'), open: null, query_id: null, version: null })
