@@ -5,7 +5,7 @@ Slack, Telegram, WhatsApp), the auto-detecting resolver, and the launch-time cha
 """
 
 from auto_research.hitl.base import HumanHandler, HumanInputRequired, resolve_human
-from auto_research.hitl.cli import cli_stdin_handler
+from auto_research.hitl.cli import TerminalHandler
 from auto_research.hitl.resolve import (
     build_human_handler,
     make_human_channel_check,
@@ -22,9 +22,9 @@ __all__ = [
     "HumanInputRequired",
     "SlackHandler",
     "TelegramHandler",
+    "TerminalHandler",
     "WhatsAppHandler",
     "build_human_handler",
-    "cli_stdin_handler",
     "make_human_channel_check",
     "ping_timeout_s",
     "resolve_handler",

@@ -259,7 +259,7 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
 - `resolve_handler(human_handler, human_channel) -> HumanHandler | None` — the CLI-vs-library
   decision; explicit handler/channel override the `isatty` auto-detect.
 - `build_human_handler(name, **cfg) -> HumanHandler | None` — a name of `CHANNELS` (its class built with
-  `cfg`, the terminal's handler `cli_stdin_handler` as it is; `ui`: a `HumanEdge` with no channel);
+  `cfg`, one per run; `ui`: a `HumanEdge` with no channel);
   raises `ValueError` on an unknown name and a clear `RuntimeError` when a selected
   connector's env keys are missing.
 - `make_human_channel_check(handler, *, timeout_s=None) -> Callable[[], Awaitable[None]]` —
@@ -290,8 +290,8 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   answer the channel gives at the window's last instant is followed by `channel.reply.timeout` and a refused
   launch.
 - `cli.TerminalHandler` — the attended terminal's handler, `await handler(query) -> HumanResponse` (source
-  `cli`), and `attach_commands(ctx)` (the run's command context); `cli_stdin_handler = TerminalHandler()` is the
-  channel table's entry. It renders the query's Markdown `message` to stderr with `rich` (`cli._render`: a titled
+  `cli`), and `attach_commands(ctx)` (the run's command context); the channel table's entry, built per run, so a run's
+  command context never outlives it. It renders the query's Markdown `message` to stderr with `rich` (`cli._render`: a titled
   rule + `rich.markdown.Markdown`; degrades to plain text on a non-tty), then reads the answer through
   prompt_toolkit's prompt (`PromptSession.prompt_async`, input from the current app session, output on stderr
   beside the question, so a redirected stdout stays the run's) on the run's event loop. **One question at a
@@ -443,7 +443,7 @@ protocol, §7).
   (the default cache is ~5min — far too short to govern a human deadline, and overshooting it
   only costs one cheap cold prefix re-prefill on resume).
 - `make_human_channel_check(handler, *, timeout_s=None)` — preflight ping check factory.
-- `cli.TerminalHandler`, `cli_stdin_handler` — the attended terminal (contracts above): one question at a
+- `cli.TerminalHandler` — the attended terminal (contracts above): one question at a
   time (`cli._turn()`), read by prompt_toolkit's prompt, a line typed for a closed question a steer to its asker.
 - `SlackHandler` / `TelegramHandler` / `WhatsAppHandler` — connector classes (see contracts above).
 - `resolve_attachments(lookup, handles) -> (list[HumanAttachment], list[str])` — resolve handles in
@@ -569,4 +569,5 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-17 — Module announce review: each put re-reads a parent's stop, the reply line's `to` naming only the units put; on Telegram a plain message before the run takes messages, with a question open, is told to reply to it; a failed announcement task is logged; an edit to an announced message gets a notice; docstrings say reply-to only.
 - 2026-12-17 — Module announce (main's ruling (d)): the terminal shows and answers one question at a time, in the order asked, each window from when it is shown; a UI answer frees it for the next (residual: a line typed for the question just answered from the UI answers the next one).
 - 2026-12-17 — Module announce (main's ruling (b)): a Telegram reply-to a closed question (answered, from the UI, or timed out) reaches its asker as a steer through `steer_command`, a refusal posted as is; `_closed` maps each closed question's message ids to its asker; `_announce` became `_pass_on`.
-- 2026-12-17 — Module small_defects row 4 (user ruling; main's option 1): a typed line answers only the question shown when its typing began. The terminal reads through prompt_toolkit's cancellable prompt (`cli.TerminalHandler`; `cli_stdin_handler` its instance); a question closed with nothing typed ends the prompt, one closed while typing goes on until Enter and its line reaches the closed question's asker as a steer (`steer_command`, source `cli`; refused "reached nobody" before the run takes commands), then the next question is shown. The shared `input()` read on a daemon thread (`_stdin_read`, `_read_stdin_line`) and the residual are gone; `prompt_toolkit` declared in `environment.yml`.
+- 2026-12-17 — Module small_defects row 4 (user ruling; main's option 1): a typed line answers only the question shown when its typing began. The terminal reads through prompt_toolkit's cancellable prompt (`cli.TerminalHandler`); a question closed with nothing typed ends the prompt, one closed while typing goes on until Enter and its line reaches the closed question's asker as a steer (`steer_command`, source `cli`; refused "reached nobody" before the run takes commands), then the next question is shown. The shared `input()` read on a daemon thread (`_stdin_read`, `_read_stdin_line`) and the residual are gone; `prompt_toolkit` declared in `environment.yml`.
+- 2026-12-17 — Module small_defects review of row 4: the `cli` channel names the class `cli.TerminalHandler`, built per run like every connector (the module-level `cli_stdin_handler` instance is gone): `channel_of` named an instance of it no channel, and its command context outlived its run.

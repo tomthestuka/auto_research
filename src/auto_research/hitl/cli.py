@@ -141,6 +141,3 @@ async def _end(prompt: asyncio.Future[str] | None, turn: asyncio.Lock) -> None:
     finally:
         turn.release()
 
-
-#: The channel table's entry (``hitl.resolve.CHANNELS["cli"]``).
-cli_stdin_handler = TerminalHandler()

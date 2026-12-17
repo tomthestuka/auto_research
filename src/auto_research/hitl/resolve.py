@@ -50,7 +50,7 @@ def _orchestration_config() -> dict:
 @dataclass(frozen=True)
 class ChannelEntry:
     """One human channel of :data:`CHANNELS`: ``handler`` its ``(module, attribute)``, a class built per run
-    (with no arguments: it reads ``env_vars`` itself) or a function used as it is, ``None`` for ``none``
+    (with no arguments: it reads ``env_vars`` itself), ``None`` for ``none``
     (nobody attends); ``env_vars`` the environment variables its connector reads (names only); ``detached``
     whether a detached run (``graph.detached``, the agent map's launch) may be attended on it."""
 
@@ -66,7 +66,7 @@ class ChannelEntry:
 CHANNELS: Mapping[str, ChannelEntry] = MappingProxyType({
     "ui": ChannelEntry(("auto_research.hitl.edge", "HumanEdge")),
     "none": ChannelEntry(None),
-    "cli": ChannelEntry(("auto_research.hitl.cli", "cli_stdin_handler"), detached=False),
+    "cli": ChannelEntry(("auto_research.hitl.cli", "TerminalHandler"), detached=False),
     "telegram": ChannelEntry(("auto_research.hitl.telegram", "TelegramHandler"),
                              ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")),
     "slack": ChannelEntry(("auto_research.hitl.slack", "SlackHandler"),
@@ -99,7 +99,7 @@ def _identity(handler: Any) -> tuple[str, str] | None:
 
 
 def channel_of(handler: Any) -> str | None:
-    """The table's name of the channel ``handler`` is (an instance of a connector, the terminal's function,
+    """The table's name of the channel ``handler`` is (an instance of a connector,
     or a stand-in naming one by ``stands_in_for``), or ``None`` for a handler the table does not hold."""
     if handler is None:
         return "none"
@@ -139,8 +139,8 @@ def channel_problem(channel: Any) -> str | None:
 
 
 def build_human_handler(name: str, **cfg: Any) -> HumanHandler | None:
-    """Construct the handler of channel ``name`` (:data:`CHANNELS`): its class built with ``cfg``, or its
-    function as it is (the terminal's). Each connector reads its credentials from the environment; a
+    """Construct the handler of channel ``name`` (:data:`CHANNELS`): its class built with ``cfg`` (one per
+    run: the terminal's holds the run's command context). Each connector reads its credentials from the environment; a
     selected connector with missing keys raises a clear error. ``none`` returns ``None`` (headless);
     ``ui`` a :class:`~auto_research.hitl.edge.HumanEdge` with no channel (answers come from the agent map).
     """
@@ -150,7 +150,7 @@ def build_human_handler(name: str, **cfg: Any) -> HumanHandler | None:
     target = channel_target(key)
     if target is None:
         return None
-    return target(**cfg) if isinstance(target, type) else target
+    return target(**cfg)
 
 
 def resolve_handler(

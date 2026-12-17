@@ -13,11 +13,12 @@ from auto_research.agents.react import ReadOnlyToolProvider, SandboxToolProvider
 from auto_research.hitl import (
     HumanInputRequired,
     build_human_handler,
-    cli_stdin_handler,
     resolve_handler,
     resolve_human,
 )
+from auto_research.hitl.cli import TerminalHandler
 from auto_research.hitl.edge import HumanEdge
+from auto_research.hitl.resolve import channel_named, channel_of
 from auto_research.hitl.slack import SlackHandler
 from auto_research.hitl.telegram import TelegramHandler
 from auto_research.hitl.whatsapp import WhatsAppHandler
@@ -102,7 +103,7 @@ def test_cli_stdin_handler_reads_input(monkeypatch):
     from tests.test_hitl_terminal import _terminal, _until
 
     async def run(_handler, keys, shown):
-        task = asyncio.create_task(cli_stdin_handler(_query()))
+        task = asyncio.create_task(build_human_handler("cli")(_query()))
         await _until(lambda: shown, "the question shown")
         keys("  use IXPE-first load order  \r")
         return await asyncio.wait_for(task, 5)
@@ -160,7 +161,7 @@ def test_cli_stdin_handler_times_out(monkeypatch):
 
     async def run(_handler, _keys, _shown):
         with pytest.raises(TimeoutError):
-            await cli_stdin_handler(_query())
+            await build_human_handler("cli")(_query())
         return set(threading.enumerate()) - before
 
     assert _terminal(run, monkeypatch) == set()
@@ -181,7 +182,10 @@ def test_resolve_handler_explicit_channel_none_is_headless():
 
 def test_resolve_handler_auto_tty_is_cli(monkeypatch):
     monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
-    assert resolve_handler(None, "auto").inner is cli_stdin_handler
+    edge = resolve_handler(None, "auto")
+    assert isinstance(edge.inner, TerminalHandler)
+    # the run records the channel (run.start) and reads it back (resume, the run list) as "cli"
+    assert channel_of(edge.inner) == channel_named(edge.channel_name) == "cli"
 
 
 def test_resolve_handler_auto_non_tty_uses_config_default(monkeypatch):
@@ -192,7 +196,8 @@ def test_resolve_handler_auto_non_tty_uses_config_default(monkeypatch):
 
 def test_build_human_handler_known_and_unknown():
     assert build_human_handler("none") is None
-    assert build_human_handler("cli") is cli_stdin_handler
+    terminal = build_human_handler("cli")
+    assert isinstance(terminal, TerminalHandler) and build_human_handler("cli") is not terminal  # one per run
     with pytest.raises(ValueError, match="unknown human channel"):
         build_human_handler("carrier-pigeon")
 
@@ -890,7 +895,7 @@ def test_a_terminal_answer_after_a_ui_answer_reaches_the_next_question(monkeypat
     monkeypatch.setattr("auto_research.hitl.cli.response_timeout_s", lambda: 5)
 
     async def run(_handler, keys, shown):
-        edge = HumanEdge(cli_stdin_handler)
+        edge = HumanEdge(build_human_handler("cli"))
         first = HumanQuery(kind="clarify_science", message="which band?", asked_by="analyst_a")
         waiting = asyncio.create_task(edge(first))
         await _until(lambda: shown == [first.message], "the first question shown")
