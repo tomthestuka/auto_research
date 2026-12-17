@@ -17,9 +17,11 @@ Writes ``<out>/<width>/<NN-name>-<theme>.png`` and ``<out>/notes.md``; ``<out>``
 ``logs/dev/ui-look/<label>-<UTC stamp>/`` of the checkout. Needs Playwright's Chromium (or ``$CHROMIUM``).
 
 ``--run RUN_ID`` shoots a run of the configured runtime instead (a finished one: the server only reads its record),
-served by production's UI app alone (``site(None)``), at 1440 by 900 and scale 2, light and dark:
-``30-run-<agent>`` with ``--agent``'s panel open and ``31-run-link<N>-<tab>`` with link ``--link``'s panel open
-at its tab ``--tab`` (default ``Review``)."""
+served by production's UI app alone (``site(None)``), in a ``--size`` window (default 1440x900) at scale 2, light
+and dark: ``29-run-team`` with ``--team`` (the sidebar folded, no panel, the whole map fitted), ``30-run-<agent>``
+with ``--agent``'s panel open and ``31-run-link<N>-<tab>`` with link ``--link``'s panel open at its tab ``--tab``
+(default ``Review``); ``--below-header`` leaves the run's header, which shows its question, out of every shot. The
+shots go under ``<out>/1440/`` whatever the size."""
 
 from __future__ import annotations
 
@@ -212,21 +214,28 @@ def hold_team(s: Shooter, browser, root: Path) -> None:
         mp.undo()
 
 
-def finished_run(s: Shooter, browser, run_id: str, agent: str | None, link: str | None, tab: str) -> None:
-    """A run of the configured runtime as production's UI serves it: an agent's panel, a link's panel at ``tab``."""
+def finished_run(s: Shooter, browser, run_id: str, agent: str | None, link: str | None, tab: str, *,
+                 team: bool = False, size: tuple[int, int] = (1440, 900), below_header: bool = False) -> None:
+    """A run of the configured runtime as production's UI serves it: the whole team (``team``: the sidebar folded,
+    no panel, the map fitted to the window), an agent's panel, a link's panel at ``tab``; ``below_header`` leaves
+    the run's header (its question) out of the shot."""
     from tests.ui_e2e import site
 
     with site(None) as ui:
-        context = browser.new_context(base_url=ui.url, viewport={"width": 1440, "height": 900}, device_scale_factor=2)
+        width, height = size
+        context = browser.new_context(base_url=ui.url, viewport={"width": width, "height": height},
+                                      device_scale_factor=2)
         page = context.new_page()
         page.goto(f"/auth?token={ui.token}")
 
         def shoot(name: str) -> None:
             page.evaluate("() => document.activeElement && document.activeElement.blur()")
+            top = page.get_by_role("region", name="Team map").bounding_box()["y"] if below_header else 0
+            clip = {"x": 0, "y": top, "width": width, "height": height - top}
             for theme in THEMES:
                 page.evaluate(SET_THEME, theme)
                 page.wait_for_timeout(450)
-                page.screenshot(path=str(s.out / "1440" / f"{name}-{theme}.png"))
+                page.screenshot(path=str(s.out / "1440" / f"{name}-{theme}.png"), clip=clip)
             page.evaluate(SET_THEME, "light")
             s.notes.append(f"- {name}: shot")
 
@@ -237,6 +246,15 @@ def finished_run(s: Shooter, browser, run_id: str, agent: str | None, link: str 
             node.evaluate("e => e.click()")  # a node outside the fitted view is clicked where it is
             page.wait_for_timeout(2_500)  # the map sets its view for the open panel
 
+        if team:
+            def whole_team() -> None:
+                page.goto(f"/runs/{run_id}")
+                _node(page, "reviewer").wait_for(timeout=30_000)
+                page.get_by_role("button", name="Collapse sidebar").click(timeout=5_000)
+                page.wait_for_timeout(2_500)  # the map refits to its wider pane
+                shoot("29-run-team")
+
+            s.step("29-run-team", whole_team)
         if agent:
             s.step(f"30-run-{agent}", lambda: (open_node(agent), shoot(f"30-run-{agent}")))
         if link:
@@ -259,6 +277,9 @@ def main() -> None:
     parser.add_argument("--agent", help="with --run: the agent whose panel to open")
     parser.add_argument("--link", help="with --run: the coding link (its number) whose panel to open")
     parser.add_argument("--tab", default="Review", help="with --link: the link panel's tab (Brief, Coder, CI, Review, Commit)")
+    parser.add_argument("--team", action="store_true", help="with --run: the whole team fitted in view, no panel")
+    parser.add_argument("--size", default="1440x900", help="with --run: the window, WIDTHxHEIGHT (default 1440x900)")
+    parser.add_argument("--below-header", action="store_true", help="with --run: leave the run's header out of the shots")
     args = parser.parse_args()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     checkout = Path(__file__).resolve().parents[1]
@@ -272,8 +293,10 @@ def main() -> None:
         browser = _browser(playwright)
         try:
             if args.run:
+                size = tuple(int(n) for n in args.size.lower().split("x"))
                 shooter.step("finished_run", lambda: finished_run(shooter, browser, args.run, args.agent, args.link,
-                                                                  args.tab))
+                                                                  args.tab, team=args.team, size=size,
+                                                                  below_header=args.below_header))
             else:
                 for run in (watch_team, hold_team):
                     shooter.step(run.__name__, lambda run=run: run(shooter, browser, Path(tmp)))

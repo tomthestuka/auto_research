@@ -36,7 +36,7 @@ plasma turns it by RM·λ², where λ is the photon wavelength and RM, the rotat
 integral of electron density times the field along the line of sight; τ is the plasma's Thomson optical depth.
 
 <p align="center">
-  <img alt="The run in the browser: the reviewer at the top, the coordinating analyst and the librarian below it, then coding links with their reviewers under them; the coordinating analyst's panel is open beside the map." src="docs/assets/run-team.png" width="880">
+  <img alt="The whole team of the run in the browser, top-down: the reviewer; the coordinating analyst and the librarian under it; then the coordinating analyst's ten coding links, each with its reviewer under it, and its three analysts; beside the map, the conversation with the reviewer's report, its computed values in green boxes." src="docs/assets/run-team.png" width="960">
 </p>
 
 **What the team did.** The librarian read ten papers, among them the cited one and the published IXPE measurements
