@@ -1700,12 +1700,15 @@ holder ─ submit_for_review ─► [gate] ─pass─► [review] ─approve─�
 - Both run under tenacity's `AsyncRetrying` (`_stage`: `stop_after_attempt(retries + 1)`,
   `wait_exponential(multiplier=wait_s)`, `retry_if_result` / `retry_if_exception`, `reraise`,
   `retry_error_callback`), the setting `tool_author_stage_retries: {retries, wait_s}` read at the call
-  (`merge_flow.stage_retries()`, defaults 2 and 10). The wait between attempts ends at the halt
-  (`_wait_unless_halted` on the event `halt()` sets), so a stop never sits a wait out; a `CancelledError` passes
+  (`merge_flow.stage_retries()`, defaults 2 and 10). The wait between attempts is tenacity's own sleep: every path
+  that halts a session also cancels the holder's task (the run's `/stop` after its stop steps, a parent's stop the
+  subtree's tasks), so that cancel ends a wait under way and a stop never sits a wait out; a `CancelledError` passes
   untouched. Before each wait one ledger line `pipeline.stage.retry` (`STAGE_RETRY_EVENT`, level 4) records
   `{toolkit, link, stage: "gate"|"review", attempt, cause, wait_s}`; `cause` is the gate's failing
   `infrastructure.*` details (`merge_flow.infrastructure_cause`) or the review failure's `what`.
 - Residual: the commit stage does not retry: it needs an idempotent landing (detect a commit already on the branch) and a transient class for git errors first.
+- Residual: a landing at a moved base retries its re-review whatever the chain, so `drive_authoring` (author_bench) would retry there too; unreached, since each bench trial lands alone on its own branch and its base never moves.
+- Residual: each gate attempt checkpoints the tree (`authoring.snapshot.saved`), so a retried gate writes one snapshot per attempt of the same tree; restore takes the latest, so no state is wrong.
 
 ### The coding pipeline as built (the Phase 2 spec, moved here from `CLAUDE_p2.md` §9)
 
@@ -2818,3 +2821,4 @@ says otherwise.
 - 2026-12-17 — Row H1 (module ui_harness): `coder.session_start` carries `runtime`, the pipeline the coder member selected (`AuthoringSession(coder_runtime=)`, set by `build_authoring_session`); additive, no `LEDGER_FORMAT` bump.
 - 2026-12-17 — Module stage_retry, row SR1: `AuthoringSession.gate_stage` / `review_stage` (tenacity `AsyncRetrying` under `tool_author_stage_retries`, a `pipeline.stage.retry` line before each wait, the wait ending at the halt), `review.review_failure` / `ReviewFailure` (the classification moved from `react._colead_failure`), `merge_flow.stage_retries`, `infrastructure_cause`, `STAGE_RETRY_EVENT`; `colead_refunds` / `infra_refunds` removed.
 - 2026-12-17 — Module stage_retry, row SR2: the landing's re-gate and re-review at a moved base run through `gate_stage` / `review_stage`; a give-back for a spent or recurring infrastructure re-gate (`infrastructure`) or co-lead failure (new reason `colead`) counts the submission (`merge_queue.COUNTED_RETURNS`, main's ruling Q2; `pipeline.land.returned` carries `counted`); a conflict, a failing CI, a rejection and the root checkout stay refunded; commit failures are not retried (Q1).
+- 2026-12-17 — Module stage_retry, review fixes: the stage wait is tenacity's own sleep (`_halt_event` and `_wait_unless_halted` dropped: every path that halts a session also cancels the holder's task); `review_stage` keeps its halted check between attempts (pinned by a test: a stop during a landing's re-review starts no second review turn); two residuals recorded (a landing's re-review retries outside a chain; one snapshot per gate attempt).
