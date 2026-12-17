@@ -204,12 +204,16 @@ class _RestartableFakeSandbox(_FakeSandbox):
 class TestSandboxToolProvider:
     """SandboxToolProvider.execute() routing + argument resolution (no LLM)."""
 
-    def test_unknown_tool_returns_127(self) -> None:
+    def test_an_unknown_tool_is_no_such_tool_and_nothing_runs(self) -> None:
+        """A name the registry does not know is the guard's "no such tool found" (CLAUDE.md §9.3.9):
+        an error outcome, nothing dispatched to the sandbox, no executed result recorded."""
         from auto_research.agents.react import SandboxToolProvider
+        from auto_research.guard.receipts import NO_SUCH_TOOL
         sb = _FakeSandbox()
         prov = SandboxToolProvider(_FakeRegistry(known=set(), mcp=set()), sb)
         out = asyncio.run(prov.execute("nope_tool", {}))
-        assert out.is_error and out.result.exit_code == 127
+        assert out.is_error and out.text == NO_SUCH_TOOL.format(name="nope_tool"), out.text
+        assert out.result is None and prov.results == []
         assert sb.mcp_calls == [] and sb.tool_calls == []
 
     def test_bash_exec_cwd_injected(self, tmp_path: Path) -> None:
