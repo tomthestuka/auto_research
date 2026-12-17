@@ -1,7 +1,7 @@
 // Module ui_harness row H4 (tmp_plan_module_ui_harness.md; the user's request of 2026-12-16, main's ruling): the run's
 // map lays out top to bottom, as the new-run map does: every agent sits below its parent, its edge leaving the
 // parent's bottom and entering the child's top. Read from the positions React Flow gives the nodes (their
-// `translate`) and the handles it draws. `test.fails` is Vitest's strict expected failure, removed with the row.
+// `translate`) and the handles it draws.
 import { openRun, teamMap } from '@/test/openRun'
 import * as f from '@/test/fixtures'
 
