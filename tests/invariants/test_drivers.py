@@ -838,7 +838,6 @@ def test_a_tree_snapshot_names_each_change_and_passes_over_bytecode(tmp_path):
         f"+ {tmp_path / '__pycache__' / 'hidden.py'}", f"+ {tmp_path / 'empty'}", f"+ {tmp_path / 'link'}"])
 
 
-@pytest.mark.xfail(strict=True, reason="row S1: the snapshot counts Vitest's cache under node_modules/.vite")
 def test_a_tree_snapshot_passes_over_vites_cache_and_sees_every_other_write_under_node_modules(tmp_path):
     """Vitest rewrites ``ui/web/node_modules/.vite/vitest/<hash>/results.json`` at each run, so a web suite
     run beside an invariant test (the full suite at ``-n 4``, an agent's run through a linked
