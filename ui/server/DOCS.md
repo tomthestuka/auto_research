@@ -211,7 +211,8 @@ and keys it reads are module constants.
   last steer line's. The run's own lines (row SV) are entries of kind `run` (sender `run`, no text, field
   `run`): the first `run.start` `started` (a resume's own `run.start` adds none), each `run.resume` `resumed`, a
   `run.end` whose status decides the state that status (`finished`, `stopped`, `failed`; one with no or an
-  unknown status `failed`; `refused` none). A question or report reads `open` only while the run runs (an end or a dead process
+  unknown status `failed`; `refused` none). A `run.resume.refused` line is a `notice` (sender `run`) marked `run: refused`,
+  its text the line's summary, the run's own words ("Resume refused: why"); the web ends "Resuming…" on the mark. A question or report reads `open` only while the run runs (an end or a dead process
   closes it, a resume reopens it until its own rows close or re-send it; main's round-2 ruling 6): nothing
   awaits a reply otherwise.
 
@@ -315,11 +316,11 @@ passes through unchanged as `TalkReply` with its status: 200 took effect, 409 re
 own fault. Whether the run answered is httpx's signal:
 - `ConnectError` (no socket file, or a stale one nobody listens on), or an `OSError` opening `run_access.connect`
   (no record folder) -> 404 `Refused` when the run has no ledger;
-  else 409 `{ok: false}`, saying "runs, but its UI socket does not answer" while `run_access.is_running`, else
+  else 409 `{ok: false}`, saying "is running, but its connection to this page does not answer" while `run_access.is_running`, else
   "is not running".
 - `TimeoutException` past `TALK_TIMEOUT_S` (300 s per httpx step: connect, write, read) -> 504; a connect
   timeout says nothing was sent, a later one that the run may still act.
-- Any other `TransportError`, or a reply that is not `{ok, text}` -> 502 ("it may have acted on it").
+- Any other `TransportError`, or a reply that is not `{ok, text}` -> 502 ("It may have acted on it").
 A socket file is never read as a running run. Each call uses a fresh client and is never retried.
 
 ## Dependencies
@@ -470,3 +471,6 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - 2026-12-16 — Row R3 of ui_launch_nav: `link_activity` joins a `coder.tool_result` to its call by id (`tool_use_id` = the
   use's `id`), so a call left unanswered by an interruption no longer takes a later call's result; lines without ids keep
   the pairing in order within a session.
+- 2026-12-16 — Row C1 of ui_launch_nav: a `run.resume.refused` line folds into a `notice` marked `run: refused` (`RunMark`
+  gains `refused`), with the run's own summary as its text; the server's own words in `talk.py` (a run not running, not
+  answering, timed out or broken off) are plain sentences, "UI socket" no longer shown. OpenAPI regenerated.

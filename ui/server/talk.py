@@ -61,20 +61,20 @@ async def _talk(run_id: str, call: str, body: BaseModel | None) -> JSONResponse:
             answer = await client.post(f"/{call}", content=json.dumps(body.model_dump() if body else {}),
                                        headers={"content-type": "application/json"}, timeout=TALK_TIMEOUT_S)
     except httpx.ConnectTimeout:
-        return _said(504, False, f"run {run_id} did not take /{call} within {TALK_TIMEOUT_S:g} s; nothing was sent")
+        return _said(504, False, f"Run {run_id} did not take /{call} within {TALK_TIMEOUT_S:g} s. Nothing was sent.")
     except httpx.ConnectError:
         return _unreachable(run_id)
     except httpx.TimeoutException:
-        return _said(504, False, f"run {run_id} did not answer /{call} within {TALK_TIMEOUT_S:g} s; "
-                                 "it may still act on it")
+        return _said(504, False, f"Run {run_id} did not answer /{call} within {TALK_TIMEOUT_S:g} s. "
+                                 "It may still act on it.")
     except httpx.TransportError as exc:
-        return _said(502, False, f"run {run_id} broke off /{call} before answering ({type(exc).__name__}); "
-                                 "it may have acted on it")
+        return _said(502, False, f"Run {run_id} broke off /{call} before answering ({type(exc).__name__}). "
+                                 "It may have acted on it.")
     try:
         reply = TalkReply.model_validate_json(answer.content)
     except ValidationError:
-        return _said(502, False, f"run {run_id} answered /{call} with HTTP {answer.status_code} and no "
-                                 "{ok, text}")
+        return _said(502, False, f"Run {run_id} answered /{call} (HTTP {answer.status_code}) in a form this server "
+                                 "could not read.")
     return JSONResponse(reply.model_dump(), answer.status_code)
 
 
@@ -83,9 +83,9 @@ def _unreachable(run_id: str) -> JSONResponse:
     if not run_access.ledger_path(run_id).is_file():
         return JSONResponse(Refused(reason=f"no run {run_id}").model_dump(), 404)
     if run_access.is_running(run_id):
-        return _said(409, False, f"run {run_id} runs, but its UI socket does not answer (not open yet, "
-                                 "or it could not open)")
-    return _said(409, False, f"run {run_id} is not running: its UI socket does not answer")
+        return _said(409, False, f"Run {run_id} is running, but its connection to this page does not answer. "
+                                 "It may not be open yet, or it could not open.")
+    return _said(409, False, f"Run {run_id} is not running.")
 
 
 @router.post("/answer", response_model=TalkReply, responses=_RESPONSES)
