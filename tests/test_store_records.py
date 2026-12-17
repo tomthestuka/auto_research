@@ -553,7 +553,7 @@ def test_an_ancestors_flag_reaches_a_reader_through_the_recipe(world, tmp_path):
         import psycopg
 
         async with await psycopg.AsyncConnection.connect(world.reconciler.dsn(), autocommit=True) as conn:
-            return await catalog.stamp_flags(conn, _product_of(world, made.key), ["unverified"], "later/finding")
+            return await catalog.stamp_flags(conn, _product_of(world, made.key), ["unverified"], "later/finding", 1)
 
     assert asyncio.run(stamp()) == 1
     world.later_run(tmp_path)
@@ -568,18 +568,18 @@ def test_only_the_reconciler_stamps_and_a_stamp_is_checked(world):
     recipe_hash = _product_of(world, receipt.writes[0].key)
     with psycopg.connect(world.credentials.dsn(), autocommit=True) as conn:  # the unit's producer login
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed"], "r/x"))
+            conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed"], "r/x"))
     with psycopg.connect(world.reconciler.dsn(), autocommit=True) as conn:
-        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed", "failed"], "r/x")
+        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed", "failed"], "r/x")
                             ).fetchone()[0] == 1
-        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed"], "r/x")
+        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed"], "r/x")
                             ).fetchone()[0] == 0  # once per (product, flag, receipt)
         for flags, receipt, said in ((["fine"], "r/x", "flags are one or more"), ([], "r/x", "flags are one or more"),
                                      (["failed"], "", "name the receipt")):
             with pytest.raises(psycopg.errors.InvalidParameterValue, match=said):
-                conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, flags, receipt))
+                conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, flags, receipt))
         with pytest.raises(psycopg.errors.InvalidParameterValue, match="no product"):
-            conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", ("0" * 64, ["failed"], "r/x"))
+            conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", ("0" * 64, ["failed"], "r/x"))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM catalog.product_flag")
 
@@ -750,7 +750,7 @@ def test_the_human_clears_a_flag_and_readers_stop_carrying_it_and_the_runtime_ca
     with pytest.raises(SystemExit):
         main(["clear-flag", "--store", "db", "--recipe", recipe_hash, "--flag", "failed", "--reason", "  ", *pw])
     with psycopg.connect(world.reconciler.dsn(), autocommit=True) as conn:  # a second receipt's stamp
-        conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed"], "run-2/analyst_worker_1:r2"))
+        conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed"], "run-2/analyst_worker_1:r2"))
     capsys.readouterr()
     main(["clear-flag", "--store", "db", "--recipe", recipe_hash, "--flag", "failed",
           "--reason", "the tool exited 1 after a good commit", *pw])
@@ -765,10 +765,10 @@ def test_the_human_clears_a_flag_and_readers_stop_carrying_it_and_the_runtime_ca
     assert reader.flags == []
     with psycopg.connect(world.reconciler.dsn(), autocommit=True) as conn:
         # A retry of a stamp already cleared adds nothing; a stamp from another receipt is live again.
-        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)",
+        assert conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)",
                             (recipe_hash, ["failed"], f"{RUN}/{made.handle}")).fetchone()[0] == 0
         assert conn.execute("SELECT flag FROM catalog.live_flag WHERE recipe_hash = %s", (recipe_hash,)).fetchall() == []
-        conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, ["failed"], "run-3/analyst_worker_0:r1"))
+        conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, 1)", (recipe_hash, ["failed"], "run-3/analyst_worker_0:r1"))
         assert conn.execute("SELECT flag FROM catalog.live_flag WHERE recipe_hash = %s",
                             (recipe_hash,)).fetchall() == [("failed",)]
 
@@ -948,7 +948,7 @@ def test_a_retired_ancestors_flag_still_reaches_a_reader_through_the_recipe(worl
         import psycopg
 
         async with await psycopg.AsyncConnection.connect(world.reconciler.dsn(), autocommit=True) as conn:
-            return await catalog.stamp_flags(conn, _product_of(world, made.key), ["unverified"], "later/finding")
+            return await catalog.stamp_flags(conn, _product_of(world, made.key), ["unverified"], "later/finding", 1)
 
     ancestor = _product_of(world, made.key)
     assert asyncio.run(stamp()) == 1

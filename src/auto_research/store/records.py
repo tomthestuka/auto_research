@@ -270,10 +270,11 @@ class RetiredText(str):
     text a caller passes on as written."""
 
 
-#: The versions a catalog records, retired or not (``object`` ∪ ``retired_object``): a version's product
-#: and its lineage are read here, so a retired ancestor's flags still reach a reader.
-_RECORDED = ("(SELECT store, bucket, key, version_id, recipe_hash FROM catalog.object UNION ALL "
-             "SELECT store, bucket, key, version_id, recipe_hash FROM catalog.retired_object)")
+#: The versions a catalog records, retired or not (``object`` ∪ ``retired_object``), each with the
+#: generation of the production that recorded it: a version's product and its lineage are read here, so
+#: a retired ancestor's flags still reach a reader.
+_RECORDED = ("(SELECT store, bucket, key, version_id, recipe_hash, generation FROM catalog.object UNION ALL "
+             "SELECT store, bucket, key, version_id, recipe_hash, generation FROM catalog.retired_object)")
 
 
 class StoreRecords:
@@ -508,12 +509,14 @@ class StoreRecords:
     def stamp_flags(self, writes: Sequence[StoreObject], own: Iterable[str], receipt: str,
                     window: tuple[dict[str, int], dict[str, int]] | None = None,
                     carried: Iterable[str] = ()) -> list[str]:
-        """Stamp a call's flags on every product it made (``catalog.stamp_flags``, the receipt named
-        ``<run>/<handle>``), so a later run reading it carries them and the reconciler never promotes
-        it: the products recording its ``writes`` (catalog ``object`` rows), and every product this
-        unit's catalog login claimed, committed or failed during the call (``window``, the bracket's;
-        ``catalog.event``), which catches a product stored but never committed (adopted later) and
-        writes the bracket could not attribute.
+        """Stamp a call's flags on every production it made (``catalog.stamp_flags``, the receipt named
+        ``<run>/<handle>``), so a later run reading what it made carries them and the reconciler never
+        promotes it: the product and generation recording each of its ``writes`` (catalog ``object``
+        rows), and every product this unit's catalog login claimed, committed or failed during the call
+        (``window``, the bracket's; ``catalog.event``), at the generation its claim named then
+        (``catalog.generation_at``), which catches a product stored but never committed (adopted later),
+        a production given up, and writes the bracket could not attribute. A stamp retried after a later
+        call therefore still names the generation this call made.
 
         ``own``: the flags the call earned itself, always stamped. ``carried``: the flags its receipt
         carries from its inputs and parents; each product gets those its recipe inputs do not already
@@ -542,24 +545,25 @@ class StoreRecords:
     def _stamp(self, store: str, objects: list[StoreObject], own: list[str], carried: list[str], named: str,
                window: tuple[dict[str, int], dict[str, int]] | None) -> None:
         with self._catalog(store) as conn:
-            hashes = {row[0] for o in objects for row in conn.execute(
-                f"SELECT recipe_hash FROM {_RECORDED} r WHERE store = %s AND bucket = %s AND key = %s "
+            made = {(row[0], row[1]) for o in objects for row in conn.execute(
+                f"SELECT recipe_hash, generation FROM {_RECORDED} r WHERE store = %s AND bucket = %s AND key = %s "
                 "AND version_id = %s", (o.store, o.bucket, o.key, o.version_id)).fetchall()}
             if window is not None and store in window[0] and store in window[1]:
                 # a window the catalog did not close (it did not answer after the call) is searched for
                 # nothing: open-ended, it would reach the next call's events; the objects still name products
-                hashes |= {row[0] for row in conn.execute(
-                    "SELECT DISTINCT recipe_hash FROM catalog.event WHERE actor = %s AND recipe_hash IS NOT NULL "
-                    "AND action = ANY(%s) AND id > %s AND id <= %s",
+                made |= {(row[0], row[1]) for row in conn.execute(
+                    "SELECT DISTINCT recipe_hash, catalog.generation_at(recipe_hash, id) FROM catalog.event "
+                    "WHERE actor = %s AND recipe_hash IS NOT NULL AND action = ANY(%s) AND id > %s AND id <= %s",
                     (self.agent, list(WINDOW_ACTIONS), window[0][store], window[1][store])).fetchall()}
             recipes = {h: (conn.execute("SELECT recipe FROM catalog.product WHERE recipe_hash = %s",
-                                        (h,)).fetchone() or [{}])[0] for h in hashes}
-        for recipe_hash in sorted(hashes):
+                                        (h,)).fetchone() or [{}])[0] for h, _generation in made}
+        for recipe_hash, generation in sorted(made):
             marks = set(own) | (set(carried) - (self._derivable(recipes[recipe_hash]) if carried else set()))
             if not marks:
                 continue
             with self._catalog(store) as conn:
-                conn.execute("SELECT catalog.stamp_flags(%s, %s, %s)", (recipe_hash, sorted(marks), named))
+                conn.execute("SELECT catalog.stamp_flags(%s, %s, %s, %s)",
+                             (recipe_hash, sorted(marks), named, generation))
 
     def _derivable(self, recipe: Mapping[str, Any]) -> set[str]:
         """The flags a product's recipe inputs yield through ancestry, as a reader of it derives them."""
@@ -575,25 +579,26 @@ class StoreRecords:
 
     def _lineage_flags(self, store: str, obj: tuple[str, str, str]) -> tuple[set[str], str | None]:
         """The flags a version read carries from the catalog: those live (stamped, not cleared by the
-        human, ``catalog.live_flag``) on the product that
-        recorded it and on every product its recipe's inputs came from, transitively; ``synthetic``
-        when any of them wrote or read in a synthetic bucket; ``unverified`` when one of them failed
-        the reconciler's check (state ``failed`` or ``nondeterministic``). ``(flags, the product
-        named, or None)``."""
+        human, ``catalog.live_flag``) on the production (product and generation) that recorded it and
+        on every production that recorded a version its recipe's inputs name, transitively;
+        ``synthetic`` when any of those products wrote or read in a synthetic bucket; ``unverified``
+        when one of them failed the reconciler's check (state ``failed`` or ``nondeterministic``).
+        ``(flags, the product named, or None)``."""
         bucket, key, version = obj
         with self._catalog(store) as conn:
             rows = conn.execute(
-                "WITH RECURSIVE lineage(recipe_hash) AS ("
-                f" SELECT o.recipe_hash FROM {_RECORDED} o"
+                "WITH RECURSIVE lineage(recipe_hash, generation) AS ("
+                f" SELECT o.recipe_hash, o.generation FROM {_RECORDED} o"
                 "  WHERE o.store = %s AND o.bucket = %s AND o.key = %s AND o.version_id = %s"
                 " UNION"
-                " SELECT o.recipe_hash FROM lineage l JOIN catalog.product p ON p.recipe_hash = l.recipe_hash"
+                " SELECT o.recipe_hash, o.generation FROM lineage l"
+                "  JOIN catalog.product p ON p.recipe_hash = l.recipe_hash"
                 "  CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.recipe->'inputs', '[]'::jsonb)) i"
                 f"  JOIN {_RECORDED} o ON o.store = i->>'store' AND o.bucket = i->>'bucket'"
                 "   AND o.key = i->>'key' AND o.version_id = i->>'version_id')"
                 " SELECT p.recipe_hash, p.state, p.recipe,"
                 "  (SELECT coalesce(array_agg(DISTINCT f.flag), '{}') FROM catalog.live_flag f"
-                "    WHERE f.recipe_hash = p.recipe_hash),"
+                "    WHERE f.recipe_hash = l.recipe_hash AND f.generation = l.generation),"
                 f"  (SELECT coalesce(array_agg(DISTINCT o.store || '/' || o.bucket), '{{}}') FROM {_RECORDED} o"
                 "    WHERE o.recipe_hash = p.recipe_hash)"
                 " FROM lineage l JOIN catalog.product p ON p.recipe_hash = l.recipe_hash",
