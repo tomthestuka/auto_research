@@ -1670,7 +1670,7 @@ class Chain:
                 link=merge_queue.link_name(name), since=first) if first is not None else None
             if found is not None:
                 state, sha = "intent", found
-        outcome, text = "reopened", ""
+        outcome, text, session = "reopened", "", None
         pruned = self._left_patch(rows, name, opened_at)
         adopted = (f"Coding link {name} ('{tool}', brief {brief_id}) had landed {sha[:10]} on {target.name} "
                    f"when the run stopped; the restart recorded it, so '{tool}' is committed.") if sha else ""
@@ -1736,10 +1736,13 @@ class Chain:
             else:
                 outcome = "failed"
                 text = await self._fail_restored(name, brief, f"{type(exc).__name__}: {exc}")
+        # The counters the session holds once opened: a landing at the restart may have charged a
+        # submission (``_land_again``).
+        held = counts if session is None else {c: getattr(session, c, 0) for c in COUNTERS}
         await self.lead._record(REOPEN_EVENT, level=3, summary=f"Coding link {name} restored: {outcome}",
                                 data={"group": name, "brief_id": brief_id, "toolkit": target.name,
                                       "outcome": outcome, "sha": sha if outcome == "adopted" else None,
-                                      **{c: int(counts.get(c, 0) or 0) for c in COUNTERS}})
+                                      **{c: int(held.get(c, 0) or 0) for c in COUNTERS}})
         return text
 
     def _carry_counts(self, name: str, session: Any, counts: Mapping[str, Any]) -> None:
@@ -1913,7 +1916,8 @@ class Chain:
 
     async def _land_again(self, session: Any, queued: Mapping[str, Any]) -> tuple[str | None, str]:
         """Land a link that waited in the merge queue when the run stopped (``queued``: its queue line's
-        data): the CI pipeline runs again on its restored tree; the co-lead's recorded verdict is carried
+        data): the CI pipeline runs again on its restored tree (``gate_stage``: a passing infrastructure
+        failure is run again in place); the co-lead's recorded verdict is carried
         only when that tree's changeset is the one it approved (its manifest hash and brief version);
         then the landing goes through the queue as any landing does. ``(sha, "")`` once landed, else
         ``(None, why)``, the link left open."""
@@ -1923,7 +1927,16 @@ class Chain:
         verdict = queued.get("verdict")
         if not isinstance(verdict, Mapping) or not verdict.get("approved"):
             return None, "its queue line holds no approving verdict."
-        gate = await session.run_gate_step()
+        gate = await session.gate_stage()  # a passing infrastructure failure is run again in place
+        if not gate.passed and gate.infrastructure:
+            from auto_research.sandbox.merge_flow import infrastructure_cause
+
+            return None, ("the CI pipeline could not judge its restored tree ("
+                          f"{infrastructure_cause(gate) or gate.reason or 'its infrastructure'}"
+                          + ("; likely to recur until a human acts" if gate.infrastructure == "recurring"
+                             else ", on every attempt")
+                          + "), a cause outside the change; nothing landed and this submission is not "
+                          "counted; submit it for review again.")
         if not gate.passed:
             return None, f"the CI pipeline does not pass on its restored tree ({gate.reason or 'see its jobs'})."
         if manifest_sha256(gate.manifest) != queued.get("manifest_sha256"):
@@ -1940,10 +1953,12 @@ class Chain:
         # The submission the run stopped in is charged now that it lands (a landing given back refunds it,
         # ``AuthoringSession._returned``, except a spent or recurring gate or review stage, which counts it),
         # so its refund never undercounts (review K8-3).
-        session.submits_used = int(getattr(session, "submits_used", 0) or 0) + 1
+        charged = session.submits_used = int(getattr(session, "submits_used", 0) or 0) + 1
         try:
             sha = await session.commit(review.commit_summary.strip() or session.tool_spec.proposed_tool_name)
         except LandingReturned as exc:
+            if session.submits_used == charged:  # a counted give-back: the charge stands for the next resume
+                await record_counts(session)
             return None, f"{exc}."
         except (RuntimeError, OSError) as exc:
             if getattr(exc, "account_wide", False):

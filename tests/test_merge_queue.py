@@ -160,9 +160,10 @@ class Session(SimpleNamespace):
 
 
 def open_session(root: Path, tmp_path: Path, tool: str, *, colead: _Colead | None = None,
-                 on_turn=None, run: str = "r1") -> Session:
+                 on_turn=None, run: str = "r1", monitor=None) -> Session:
     """A session on the authoring branch, built as a run builds one (``build_authoring_session``
-    with the run's authoring folder and the authoring branch), its CI runs counted."""
+    with the run's authoring folder and the authoring branch), its CI runs counted; ``monitor`` the
+    run's ledger it writes to (none by default)."""
     from auto_research.sandbox.gate import run_gate
     from auto_research.sandbox.merge_flow import build_authoring_session
     from tests.test_merge_flow import _coder_member
@@ -183,6 +184,7 @@ def open_session(root: Path, tmp_path: Path, tool: str, *, colead: _Colead | Non
         _spec(tool), target=target, lead=object(), toolkit_root=root,
         worktree_base=tmp_path / "runtime" / "runs" / run / "authoring", direct_branch=fixture.BRANCH,
         coder=_coder_member("stand-in"), colead=_colead_unit(seen.colead), run_gate=ci, sdk_client_factory=client,
+        monitor=monitor,
     )
     return seen
 

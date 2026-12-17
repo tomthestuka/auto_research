@@ -1729,7 +1729,6 @@ class AuthoringSession:
     link_branch: str | None = None
     _ci_closed = False  # the coder's CI runs (run_ci), as __init__ sets them
     _halted = False  # the run's stop reached this session (:meth:`halt`)
-    _halt_event: asyncio.Event | None = None  # set by :meth:`halt`: a stage's retry wait ends there
     _ci_running = 0
     _coder_seen: tuple[str, str] | None = None
     #: The restored submission's state entry, when a prior attempt's work was put back (``__init__``).
@@ -2501,10 +2500,12 @@ class AuthoringSession:
     async def _stage(self, stage: str, attempt: Callable[[], Awaitable[Any]], retry: Any,
                      cause: Callable[[Any], str], *, spent: Callable[[Any], Any] | None = None) -> Any:
         """Run ``attempt`` under tenacity's ``AsyncRetrying`` (tenacity 9.1: ``stop_after_attempt``,
-        ``wait_exponential``, ``before_sleep``, ``sleep``, ``reraise``, ``retry_error_callback``; see
+        ``wait_exponential``, ``before_sleep``, ``reraise``, ``retry_error_callback``; see
         https://tenacity.readthedocs.io/en/latest/api.html): retried while ``retry`` says so, up to
-        ``tool_author_stage_retries``, the wait ``wait_s`` doubling per retry and ending at the run's stop
-        (:meth:`halt`). Before each wait one ``pipeline.stage.retry`` line names the stage, the attempt
+        ``tool_author_stage_retries``, the wait ``wait_s`` doubling per retry, slept by tenacity's own
+        sleep (every path that halts a session also cancels the holder's task, the run's ``/stop`` after
+        its stop steps and a parent's stop the subtree's tasks, so that cancel ends a wait under way).
+        Before each wait one ``pipeline.stage.retry`` line names the stage, the attempt
         that failed, its ``cause`` and the wait. Spent: ``spent`` of the last attempt, else its exception
         re-raised. A ``CancelledError`` passes untouched (``retry`` never asks for it)."""
         from tenacity import AsyncRetrying, stop_after_attempt, wait_exponential
@@ -2520,19 +2521,8 @@ class AuthoringSession:
 
         retrying = AsyncRetrying(
             stop=stop_after_attempt(retries + 1), wait=wait_exponential(multiplier=wait_s), retry=retry,
-            before_sleep=record, sleep=self._wait_unless_halted, reraise=True, retry_error_callback=spent)
+            before_sleep=record, reraise=True, retry_error_callback=spent)
         return await retrying(attempt)
-
-    async def _wait_unless_halted(self, seconds: float) -> None:
-        """A stage's wait between attempts: ``seconds``, or until the run's stop halts the session."""
-        if self._halted or seconds <= 0:
-            return
-        if self._halt_event is None:
-            self._halt_event = asyncio.Event()
-        try:
-            await asyncio.wait_for(self._halt_event.wait(), seconds)
-        except TimeoutError:
-            pass
 
     @contextmanager
     def _runner(self):
@@ -2636,8 +2626,6 @@ class AuthoringSession:
         if self._halted:
             return
         self._halted = True
-        if self._halt_event is not None:
-            self._halt_event.set()  # a stage's retry wait ends at the halt (:meth:`_wait_unless_halted`)
         try:
             from auto_research.guard.stop import StopGate
 
