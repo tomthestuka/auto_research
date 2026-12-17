@@ -184,8 +184,9 @@ class LinkActivity(_Model):
 
 ConversationKind = Literal["question", "report", "reply", "notice", "run"]
 ReplySource = Literal["ui", "telegram", "cli"]
-#: A run's own line in the conversation (row SV): its first start, each resume, its deciding end.
-RunMark = Literal["started", "resumed", "finished", "stopped", "failed"]
+#: A run's own line in the conversation (row SV): its first start, each resume, its deciding end; `refused` marks
+#: the notice a refused resume leaves (its text the run's own words).
+RunMark = Literal["started", "resumed", "finished", "stopped", "failed", "refused"]
 #: A human's command (``hitl.commands``; ``/`` alone is ``help``).
 Command = Literal["status", "steer", "stop", "help"]
 
@@ -206,7 +207,8 @@ class ConversationEntry(_Model):
     version: int | None = Field(default=None, description="A report: its version (its files under "
                                                           "`/api/runs/{id}/reports/{version}/`).")
     run: RunMark | None = Field(default=None, description="A `run` entry: what the run's line records (its first "
-                                                         "start, a resume, the status its deciding end names).")
+                                                         "start, a resume, the status its deciding end names); "
+                                                         "a refused resume's notice: `refused`.")
     command: Command | None = Field(default=None, description="A notice of the human's command or of the run's "
                                                               "reply to it: the command.")
     to: str | None = Field(default=None, description="A steer's notice (the command and its reply): the unit it "

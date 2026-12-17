@@ -71,7 +71,7 @@ function OverseerChip({ unit, selected, onSelect, live }: { unit: UnitUpdate; se
   return (
     <section
       aria-label="Overseer"
-      title="The overseer reviews every spawn before it starts; it judges how the work is cut, never the science."
+      title="Reviews each new agent before it starts. It checks how the work is split, not the science."
       className={cn('shrink-0 rounded-full border bg-card/90 shadow-xs backdrop-blur transition-shadow hover:shadow-md', selected && 'ring-2 ring-ring ring-offset-2 ring-offset-canvas')}
     >
       <button

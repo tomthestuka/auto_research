@@ -144,7 +144,7 @@ function Header({ run, launching, launchedQuestion, stopRequest, stopState, resu
         {/* what the stop request is doing, in the route's own words; once the run answers the map says the rest */}
         {stopRequest && !closing && (stopRequest.phase === 'sending' || failed || stopState === null) && (
           <div role="status" aria-label="Stop" className={`flex max-w-72 items-center gap-2 text-[12px] leading-4 ${failed ? 'text-destructive' : 'text-muted-foreground'}`}>
-            <span>{stopRequest.phase === 'sending' ? 'Sent to the run; waiting for it to take /stop' : stopRequest.text}</span>
+            <span>{stopRequest.phase === 'sending' ? 'Stop sent. Waiting for the run to confirm.' : stopRequest.text}</span>
             {failed && <Button variant="outline" size="sm" className="h-6 shrink-0" onClick={onRetryStop}>Retry stop</Button>}
           </div>
         )}
@@ -259,9 +259,9 @@ function RunView({ runId }: { runId: string }) {
     if (stopRequest && entries.some((e) => e.kind === 'run' && e.run === 'resumed' && e.seq > stopRequest.from)) setStopRequest(null)
   }, [entries, stopRequest])
   // a resume refused after its 202 (`run.resume.refused`) or a process that died before `run.resume`: the wait ends when
-  // the stream reports the run not running after Resume was sent, or the run's refusal notice shows in the thread
+  // the stream reports the run not running after Resume was sent, or the notice the server marks `refused` shows in the thread
   const refusal = resumeFrom === null ? undefined
-    : entries.find((e) => e.kind === 'notice' && e.sender === 'run' && e.seq > resumeFrom && plainText(e).startsWith('Resume refused'))
+    : entries.find((e) => e.kind === 'notice' && e.run === 'refused' && e.seq > resumeFrom)
   const resumeEnded = resumeFrom !== null && streamState !== null && streamState !== 'running' && runSeq > resumeFrom
   useEffect(() => {
     if (!refusal && !resumeEnded) return
@@ -421,7 +421,7 @@ function RunView({ runId }: { runId: string }) {
       {unit ? (
         <SessionPanel key={unit.instance} runId={runId} unit={unit} running={running} />
       ) : (
-        <p className="px-4 py-3 text-[13px] text-muted-foreground">No unit named {selected} in this run yet.</p>
+        <p className="px-4 py-3 text-[13px] text-muted-foreground">No agent named {selected} in this run yet.</p>
       )}
     </FloatingPanel>
   )
@@ -446,12 +446,11 @@ function RunView({ runId }: { runId: string }) {
       />
       <CommandPalette groups={groups} onCommand={running ? command : undefined} verb={(text) => (commandOf(text) ? 'Run' : 'Send')} />
       <ConfirmPopover open={asking === 'stop'} title="Stop this run?" confirmLabel="Stop run" destructive onConfirm={confirmStop} onCancel={() => setAsking(null)}>
-        Every unit stops, leaf to root; a report already accepted is still delivered. Nothing new starts. You can resume
-        it later from its ledger.
+        Agents stop, children first. Reports already accepted are still delivered. You can resume the run later.
       </ConfirmPopover>
       <ConfirmPopover open={asking === 'resume'} title="Resume this run?" confirmLabel="Resume" onConfirm={() => void confirmResume()} onCancel={() => setAsking(null)}>
-        It restarts from its ledger: units continue mid-turn, calls in flight are answered as interrupted, stopped units
-        stay stopped. Spend continues from <Cost usd={summary.cost_usd ?? 0} className="font-medium text-foreground" />.
+        The run continues where it stopped. Agents stopped by hand stay stopped. Spent so far:{' '}
+        <Cost usd={summary.cost_usd ?? 0} className="font-medium text-foreground" />.
       </ConfirmPopover>
     </div>
   )

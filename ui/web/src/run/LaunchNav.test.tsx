@@ -282,15 +282,15 @@ describe('row S2 — a stop and a resume in progress', () => {
     const held = new Promise<void>((resolve) => { release = resolve })
     server.use(http.post('*/api/runs/r-live/stop', async () => {
       await held
-      return HttpResponse.json({ ok: false, text: 'run r-live did not answer /stop within 300 s; it may still act on it' }, { status: 504 })
+      return HttpResponse.json({ ok: false, text: 'Run r-live did not answer /stop within 300 s. It may still act on it.' }, { status: 504 })
     }))
     const { user } = await openRun('/runs/r-live')
     await user.click(screen.getByRole('button', { name: 'Stop' }))
     await user.click(await screen.findByRole('button', { name: 'Stop run' }))
     expect(await screen.findByRole('button', { name: 'Stopping…' })).toBeDisabled()
-    expect(screen.getByRole('status', { name: 'Stop' })).toHaveTextContent('Sent to the run; waiting for it to take /stop')
+    expect(screen.getByRole('status', { name: 'Stop' })).toHaveTextContent('Stop sent. Waiting for the run to confirm.')
     await act(async () => release())
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Stop' })).toHaveTextContent('it may still act on it'))
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Stop' })).toHaveTextContent('It may still act on it'))
     const posts = requestsTo('POST', '/api/runs/r-live/stop').length
     await user.click(screen.getByRole('button', { name: 'Retry stop' }))
     await waitFor(() => expect(requestsTo('POST', '/api/runs/r-live/stop').length).toBe(posts + 1))

@@ -231,7 +231,8 @@
                   "resumed",
                   "finished",
                   "stopped",
-                  "failed"
+                  "failed",
+                  "refused"
                 ],
                 "type": "string"
               },
@@ -240,7 +241,7 @@
               }
             ],
             "default": null,
-            "description": "A `run` entry: what the run's line records (its first start, a resume, the status its deciding end names).",
+            "description": "A `run` entry: what the run's line records (its first start, a resume, the status its deciding end names); a refused resume's notice: `refused`.",
             "title": "Run"
           },
           "sender": {

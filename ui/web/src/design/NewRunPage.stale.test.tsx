@@ -34,7 +34,7 @@ describe('row D — answers to an older draft', () => {
     await user.type(await question(), 'Q')
     await user.click(screen.getByRole('button', { name: 'Launch' }))
     await user.type(await question(), 'Z')
-    expect(await screen.findByText(/changed while it was checked/)).toBeInTheDocument()
+    expect(await screen.findByText(/The team changed during the check/)).toBeInTheDocument()
     expect(requestsTo('POST', '/api/design/check')[0].body).toMatchObject({ request: { question: 'Q' } })
     expect(requestsTo('POST', '/api/runs')).toHaveLength(0)
     expect(screen.getByTestId('location').textContent).toBe('/new')
