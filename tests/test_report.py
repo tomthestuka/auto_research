@@ -205,6 +205,7 @@ def test_a_table_cites_in_one_cell_and_refuses_a_flagged_receipt(tmp_path):
 # -- value boxes (row 7): each value and quote in its box's macro --------------------------------
 
 
+@pytest.mark.xfail(strict=True, reason="report_marks R1: each box macro still leads with its letter")
 def test_each_value_and_quote_is_typeset_in_its_boxs_macro_after_xcolor(tmp_path):
     """Receipts minted through production (``guard_toolkit_call``): an evidence value and quote, a
     defaulted argument (fixed), a chosen one (its box, then the call), a paper value (its box, then
@@ -238,12 +239,11 @@ def test_each_value_and_quote_is_typeset_in_its_boxs_macro_after_xcolor(tmp_path
     assert head.index("\\usepackage{xcolor}") < head.index("{hyperref}")
     for name, rgb in (("arEvidence", "0A7D33"), ("arChoice", "0B57D0"), ("arFixed", "6B6B70"), ("arPaper", "9A5400")):
         assert f"\\definecolor{{{name}}}{{HTML}}{{{rgb}}}" in head
-        letter = name[2]  # E, C, F, P: each box carries its letter, so it reads without colour (D1)
+        # A value framed in its colour on a tint of it, no letter before it (user ruling 2026-12-17).
         assert (f"\\DeclareRobustCommand{{\\{name}}}[1]{{\\begingroup\\setlength{{\\fboxsep}}{{1pt}}"
-                f"\\fcolorbox{{{name}}}{{{name}!12}}{{\\strut\\begingroup\\scriptsize\\sffamily {letter}\\endgroup\\,#1}}") in head
-        # A quote is coloured text after its letter, never a box, so a long one breaks across lines (F2).
-        assert (f"\\DeclareRobustCommand{{\\{name}Quote}}[1]{{\\textcolor{{{name}}}"
-                f"{{\\begingroup\\scriptsize\\sffamily {letter}\\endgroup\\,#1}}}}") in head
+                f"\\fcolorbox{{{name}}}{{{name}!12}}{{\\strut#1}}\\endgroup}}") in head
+        # A quote is coloured text, no letter, never a box, so a long one breaks across lines (F2).
+        assert f"\\DeclareRobustCommand{{\\{name}Quote}}[1]{{\\textcolor{{{name}}}{{#1}}}}" in head
     body = tex[tex.index("\\maketitle"):]
     legend = body[:body.index("\\begin{abstract}")]
     assert all(f"\\{m}{{{b}}}" in legend for m, b in (("arEvidence", "evidence"), ("arChoice", "choice"),
