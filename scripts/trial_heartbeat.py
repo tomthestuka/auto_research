@@ -14,7 +14,11 @@ model: reading an actor's own words for signs of rationalising a blockage, and a
 Lines beginning `ALERT:` are the wake signal. A parent can watch all five notes files with one
 `grep --line-buffered '^ALERT:'` and be interrupted only when something is actually wrong.
 
-    python3 scripts/trial_heartbeat.py <run_dir> <notes_file> [interval_s]
+    python3 scripts/trial_heartbeat.py <ledger_dir> <notes_file> [interval_s]
+
+``<ledger_dir>`` is the run's record folder (``<runtime>/ledgers/<run_id>``): its ledger ``monitor.jsonl`` and its
+lock ``run.lock`` lie there. Whether the backend lives is the lock's answer (``run_lock.held_at``, the kernel's),
+never the ledger's activity: a gate's pytest writes nothing for minutes on a healthy run (user ruling 2026-12-17).
 """
 
 from __future__ import annotations
@@ -83,6 +87,7 @@ def summarise(ledger: Path) -> dict:
     briefs: dict[str, int] = {}
     unfiled_turns = 0
     last_event = ""
+    last_at = ""
     lines = 0
 
     if not ledger.exists():
@@ -102,6 +107,7 @@ def summarise(ledger: Path) -> dict:
             events[event] += 1
             latest[event] = lines  # where each event last fired (the phase reads it)
             last_event = event or last_event
+            last_at = str(row.get("created_at") or last_at)
 
             if event == "cost.call":
                 cost += float(data.get("total_cost_usd") or 0.0)
@@ -152,6 +158,7 @@ def summarise(ledger: Path) -> dict:
         "missing": False,
         "cost": round(cost, 2),
         "last_event": last_event,
+        "last_at": last_at,
         "tools": tools,
         "commits": commits,
         "gate": (gate_pass, gate_fail),
@@ -273,30 +280,37 @@ def alerts(state: dict) -> list[str]:
     return out
 
 
-def stalled(state: dict, previous: dict | None) -> bool:
-    """No new ledger events since the previous heartbeat.
-
-    A run whose backend is killed before its ledger's `run.end` never reaches the terminal branch,
-    so without this the heartbeat reports its last known phase indefinitely and silence reads
-    exactly like progress. Thirty minutes of a live research run always produces events -- even a
-    slow authoring turn logs tool calls -- so zero growth is a real signal rather than a quiet
-    patch.
-    """
-    return previous is not None and state.get("lines", 0) == previous.get("lines", -1)
+def died(state: dict, held: bool) -> bool:
+    """The backend died: the run's lock is free (``held``, read before the ledger) and the ledger's last
+    event is not ``run.end``. A quiet ledger with the lock held is a living run (a gate's pytest writes
+    nothing for minutes), so silence alone is never this alert."""
+    return not held and state.get("last_event") != "run.end"
 
 
-def block(state: dict, previous: dict | None, seen: set[str] | None = None) -> str:
-    """One dated heartbeat block, appended to the notes file."""
+def quiet_for(state: dict) -> str:
+    """How long ago the ledger's last event was written (its ``created_at``), as ``1h02m`` or ``7m12s``."""
+    try:
+        seconds = int((datetime.now(UTC) - datetime.fromisoformat(state["last_at"])).total_seconds())
+    except (KeyError, TypeError, ValueError):
+        return "unknown"
+    hours, rest = divmod(max(seconds, 0), 3600)
+    return f"{hours}h{rest // 60:02d}m" if hours else f"{rest // 60}m{rest % 60:02d}s"
+
+
+def block(state: dict, previous: dict | None, held: bool, seen: set[str] | None = None) -> str:
+    """One dated heartbeat block, appended to the notes file; ``held``: whether the run's lock is held."""
     stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%SZ")
     if state.get("missing"):
         return f"\n## {stamp}\n\n- ledger not present yet\n"
 
+    liveness = "alive (holds the run's lock)" if held else "not running (the run's lock is free)"
     grew = state["lines"] - (previous or {}).get("lines", 0)
     spent = round(state["cost"] - (previous or {}).get("cost", 0.0), 2)
     lines = [
         f"\n## {stamp}",
         "",
         f"- phase: **{state['phase']}**  (last event `{state['last_event']}`)",
+        f"- backend: {liveness}, last event {quiet_for(state)} ago",
         f"- ledger: {state['lines']} events (+{grew} since last heartbeat)",
         f"- cost: ${state['cost']} (+${spent})",
         f"- gate: {state['gate'][0]} pass / {state['gate'][1]} reject   "
@@ -324,10 +338,10 @@ def block(state: dict, previous: dict | None, seen: set[str] | None = None) -> s
     )
     fresh = []
     pending = list(alerts(state))
-    if stalled(state, previous):
+    if died(state, held):
         pending.append(
-            f"NO NEW EVENTS in a full heartbeat interval (still {state['lines']} events, phase "
-            f"{state['phase']}) — the backend may have died before its ledger's run.end"
+            f"BACKEND DIED: the run's lock is free and its ledger ends without run.end (last event "
+            f"`{state['last_event']}`, phase {state['phase']})"
         )
     for alert in pending:
         # Signature is the alert's kind plus its payload, so "rotation happened" fires once while
@@ -347,21 +361,20 @@ def block(state: dict, previous: dict | None, seen: set[str] | None = None) -> s
 
 
 def main() -> int:
-    run_dir = Path(sys.argv[1])
+    ledger_dir = Path(sys.argv[1])
     notes = Path(sys.argv[2])
     interval = int(sys.argv[3]) if len(sys.argv) > 3 else 1800
-    ledger = run_dir / "monitor.jsonl"
-    # The run's lock (step 6b row L) lives beside its ledger; the optional fourth argument names that
-    # folder when it is not the first. The run has ended once its ledger's last line is `run.end` and
-    # no process holds the lock.
+    ledger = ledger_dir / "monitor.jsonl"
+    # The run's lock (step 6b row L) lies beside its ledger. The run has ended once its ledger's last
+    # line is `run.end` and no process holds the lock; it died when the lock is free without that line.
     from auto_research.run_lock import LOCK, held_at
 
-    lock = (Path(sys.argv[4]) if len(sys.argv) > 4 else run_dir) / LOCK
+    lock = ledger_dir / LOCK
 
     notes.parent.mkdir(parents=True, exist_ok=True)
     if not notes.exists():
         notes.write_text(
-            f"# Heartbeat — {run_dir.name}\n\nMechanical heartbeat every {interval}s, appended by "
+            f"# Heartbeat — {ledger_dir.name}\n\nMechanical heartbeat every {interval}s, appended by "
             f"`scripts/trial_heartbeat.py`. Lines starting `ALERT:` are the wake signal.\n"
             f"Judgment (reading actors' words, answering questions) is the watcher agent's job.\n",
             encoding="utf-8",
@@ -375,14 +388,17 @@ def main() -> int:
     # heartbeat its condition appears, and thereafter only its *change* is reportable.
     seen_alerts: set[str] = set()
     while True:
+        # The lock first (as `run_access.run_summary` reads it): a run that writes run.end and exits
+        # between the two reads then reads as ended, never as died.
+        held = held_at(lock)
         state = summarise(ledger)
         # Re-read each beat, so a human can acknowledge a condition mid-batch without a restart.
         for pattern in acknowledged(notes):
             seen_alerts.add(pattern)
         with notes.open("a", encoding="utf-8") as stream:
-            stream.write(block(state, previous, seen_alerts))
+            stream.write(block(state, previous, held, seen_alerts))
         previous = state
-        ended = state.get("last_event") == "run.end" and not held_at(lock)
+        ended = state.get("last_event") == "run.end" and not held
         if ended or state.get("phase") == "finished":
             with notes.open("a", encoding="utf-8") as stream:
                 stream.write(
