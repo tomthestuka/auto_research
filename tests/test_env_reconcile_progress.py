@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
+
 from tests.test_env_tools import _reconcile_setup
 from tests.doubles import WholeEventMonitor as _Ledger
 
@@ -153,3 +155,39 @@ def test_the_commit_time_build_records_its_start_and_a_heartbeat(tmp_path, monke
     assert len(mon.of("env.build.progress")) >= 2
     [built] = mon.of("env.build")
     assert built["data"]["fresh"] == "missing"
+
+
+@pytest.mark.xfail(strict=True, reason="test_health T1: the build's state is set before its start is recorded")
+def test_no_heartbeat_names_a_build_before_its_start_is_recorded(tmp_path, monkeypatch):
+    """A slow ledger on `env.build.start` (the record awaits before it lands) must not let a heartbeat
+    name `ar-built` first: the start is recorded, then the state the heartbeat reads is set."""
+    from tests.test_env_build import _fake_conda
+
+    from auto_research.graph import runtime
+    from auto_research.sandbox import env_build
+
+    toolkit, _folder, _ = _reconcile_setup(tmp_path, monkeypatch)
+    fake = _fake_conda([])
+
+    class _SlowConda(env_build.StoppableRunner):
+        def __call__(self, argv, **kwargs):
+            time.sleep(0.15)
+            return fake(argv, **kwargs)
+
+    class _SlowStartLedger(_Ledger):
+        async def record(self, team, event, **fields):
+            if event == "env.build.start":
+                await asyncio.sleep(0.3)  # several heartbeat intervals before the start lands
+            await super().record(team, event, **fields)
+
+    monkeypatch.setattr(env_build, "StoppableRunner", _SlowConda)
+    monkeypatch.setattr("auto_research.sandbox.merge_flow.BUILD_HEARTBEAT_S", 0.05)
+    mon = _SlowStartLedger()
+
+    asyncio.run(runtime._reconcile_environments(toolkit, mon))
+
+    names = [e["event"] for e in mon.events]
+    first = names.index("env.build.start")
+    before = [e for e in mon.events[:first] if e["event"] == "env.build.progress"]
+    assert before, "the slow start record spans heartbeats (the condition this test needs)"
+    assert all(b["data"]["env"] is None for b in before), [b["summary"] for b in before]
