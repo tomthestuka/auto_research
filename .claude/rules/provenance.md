@@ -113,8 +113,9 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   citation's box, `bindings.print_segments` prints the segments as agents read them, through `render_values` and
   `roles._for_reader`; a delivered report's segments are recorded on its delivery, and the agent map shows them as
   they are); the HTML page draws
-  each box in its colour with a letter (E, C, F, P) and a border style, its popover saying why, a legend under the
-  title; LaTeX one `xcolor` macro per box with its letter; a table or figure shown from its receipt carries its box.
+  each box in its colour and border style, no letter (user ruling 2026-12-17), its popover naming the class and
+  saying why, a legend under the title; LaTeX one `xcolor` macro per box (a value framed in its colour, a quote in
+  its colour; grey print does not tell the classes apart, an accepted limit); a table or figure shown from its receipt carries its box.
 - **Normalisation** on both sides of a comparison, never on what is rendered: NFC never NFKC; U+2212 reads `-`;
   paper/web text without whitespace except between digits, math-italic letters as plain (`𝜎` as `σ`); a needle never
   inside a longer number or after a sign it lacks (`0.51` ≠ `-0.51`, `10.51`); `2-8` is a range, `+/-` an error bar; a

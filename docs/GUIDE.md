@@ -361,14 +361,14 @@ tool, a paper (by attribution) and your question can be cited; what an agent onl
 navigation. Agents cite a value by its reference, for example `{{spectral_fit:r12#/fit/kT}}` (an agent's receipts carry its name),
 and the runtime, never the writer, decides which of four boxes it goes in:
 
-| Box | Letter | Meaning |
-|---|---|---|
-| **evidence** | E | computed by a toolkit tool from data in the store |
-| **choice** | C | what a call was given, or a value computed only from such choices |
-| **fixed** | F | a declared default or constant of the tool's code |
-| **paper** | P | a value from a paper, with its place (table, page) |
+| Box | Meaning |
+|---|---|
+| **evidence** | computed by a toolkit tool from data in the store |
+| **choice** | what a call was given, or a value computed only from such choices |
+| **fixed** | a declared default or constant of the tool's code |
+| **paper** | a value from a paper, with its place (table, page) |
 
-On the HTML page each box has its own colour, border and letter, with a legend under the title.
+On the HTML page each box has its own colour and border style; clicking it names its class, and a legend under the title explains the four.
 A value shows three significant digits, with the full value one click away; clicking a box says why
 it is in that box (for an evidence value, the store object its chain reaches) and, for a tool's
 value, the call that produced it (commit, environment, exact arguments, inputs) with a "copy

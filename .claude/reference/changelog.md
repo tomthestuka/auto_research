@@ -393,3 +393,7 @@ periods, one clause per ruling; detail in git history.
   "Needs you" card removed (user ruling): the open entry stays in the thread marked waiting, one box at the foot, a
   jump line when it is out of view. Step 7 found a failed attempt's `failed` flag outliving its successful retry
   (loose ends).
+- 2026-12-17 — Module report_marks merged (user ruling): the E/C/F/P letters are gone from the report, its PDF and
+  the web UI; a box keeps its colour, tint and (HTML) border style, the popover and legend name the class. Main's
+  rulings: in the PDF the classes differ by colour alone (grey print does not separate them), accepted; ui/mockup
+  stays the frozen design record with its letters.
