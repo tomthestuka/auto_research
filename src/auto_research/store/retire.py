@@ -415,7 +415,7 @@ def retirements(run_id: str) -> list[Any]:
 
     found: list[Retirement] = []
     for store in stores():
-        with catalog.connect(store.admin_dsn(), autocommit=True, options="-c statement_timeout=10000") as conn:
+        with catalog.connect(store.admin_dsn(), autocommit=True, options=catalog.statement_options()) as conn:
             try:
                 with conn.cursor(row_factory=dict_row) as cur:
                     rows = cur.execute(_RUN_RETIREMENTS, (run_id,)).fetchall()

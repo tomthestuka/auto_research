@@ -540,7 +540,7 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]), reconciler, 
   unit's `store.keys.Credentials`, passed by `units.wiring.store_records` for a producer), every product
   of its store still `claimed` by that login's principal (`catalog.fail`, reason `RELEASE_REASON`, "the
   call that claimed it ended without a commit"; the connection bounded as the window's read is,
-  `statement_timeout` 10 s, which bounds a wait on the row lock too). The unit runs one call at a time (the bracket's lock), so
+  `statement_timeout` (`store_statement_timeout_s`, 10 s), which bounds a wait on the row lock too). The unit runs one call at a time (the bracket's lock), so
   every claim its login holds at a call's open or close belongs to an ended call. A fail refused because
   the product is no longer claimed or no longer this login's (a commit that landed first, a takeover) is
   skipped. At the close, a catalog that does not answer, or refuses otherwise, leaves a note on the call's
@@ -1112,7 +1112,7 @@ a unit's retire (agents.retire_tools, row RT3)                                (t
     in `object`; main's ruling Q4); `async
     run_retirements(conn, run_id) -> [{instance, recipe_hash, bucket, kind, subject, size, reason, at}]`
     (every unit retire of the run, in event order); `retirements(run_id) -> [schemas.report.Retirement]`
-    (the same, sync, over every configured store with its admin login through `catalog.connect`, a 10 s
+    (the same, sync, over every configured store with its admin login through `catalog.connect`, a `store_statement_timeout_s`
     statement timeout; a catalog that does not answer raises `StoreUnreachable`: the report's list, row RT5);
     `size_text(n)` (the one size printer of the retire tools and the report).
   - The CLI (`__main__._retire`) is a client of `retire_product`; its lines and refusals are unchanged; a
@@ -1126,7 +1126,7 @@ a unit's retire (agents.retire_tools, row RT3)                                (t
   A producer still uploading after its lease expired and the retire completed leaves versions no rerun
   deletes and no pass flags (the retire is recorded done). A call pinned before a retire, or a coding link whose brief's records were
   accepted before it, meets the deleted version as the store's plain 404, not the retired text. Each pin
-  and named-version check opens one catalog session per record (10 s statement timeout). A finding the
+  and named-version check opens one catalog session per record (`store_statement_timeout_s` statement timeout). A finding the
   reconciler computed just before a retire commits can be logged once (the state read and the flag are two
   statements). The upgrade advice of `check_schema` ("start the store") applies to local stores only.
   `reproducible_problem` checks every recipe input in this
@@ -1303,7 +1303,7 @@ current behaviour; this list keeps each one-line.
   flag about a retired product; `records` refuses a retired product's object in the store's words (`RetiredText`,
   `RetiredRecord`); `query.STATES` gains `retired`; review fixes (every declared bucket searched, an unreadable or
   undeletable version named and the deletion left unrecorded for a rerun, a refused replacement decided again, UTC
-  dates, a 10 s statement timeout); `catalog.retire` accepts an expired claim (main's ruling Q4). Recency by sequence
+  dates, a `store_statement_timeout_s` statement timeout); `catalog.retire` accepts an expired claim (main's ruling Q4). Recency by sequence
   (user ruling 2026-11-30, main approving the sites and the mechanism): promotion, forward-only and the human override
   compare claim and move event ids (`claim_seq_sql`, `claim_seq`, `move_seq`, `PRODUCTION_ACTIONS`); snapshots are
   object ids (`_clock` removed); a call's window a range of event ids (`CallIO.window`, `WINDOW_ACTIONS`); `query`
@@ -1414,3 +1414,4 @@ current behaviour; this list keeps each one-line.
   generation; the CI seed stamps its claim's generation.
 - 2026-12-17 — Module flag_generation G3 (main's ruling: a claim does not outlive the call that opened it): `StoreRecords(producer=)` (the unit's own catalog login, passed by `units.wiring.store_records` for a producer) and `_release`: each call's close gives up every claim the unit's login still holds (`catalog.fail`, `RELEASE_REASON`), so a call the sandbox killed leaves no live claim a retry would renew; a release the catalog could not record is noted on the call's text and retried at the next close. Cost: a killed call's uncommitted bytes are never adopted.
 - 2026-12-17 — Module flag_generation G3 review fixes: the release runs at each call's open too (F1: a retry as the next call after a release the catalog could not record no longer renews the failed generation; a failed release at the open refuses the call, `StoreUnreachable` or `StoreRecordError`); held claims filtered on the producer login's principal (F7); its connection bounded by `statement_timeout`, which bounds a row-lock wait too (F6); docs say adoption of a killed call's production survives only a runtime not resumed within the lease, and a view without a producer login releases nothing (F2, F8).
+- 2026-12-17 — Module small_defects, row 3: the catalog statement timeout is the setting `store_statement_timeout_s` (default 10), read at each use through `catalog.statement_options()` (libpq `options`, milliseconds) by `StoreRecords.retired`, `_last_events`, `_release` and `retire.retirements`.
