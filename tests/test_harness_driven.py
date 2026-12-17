@@ -249,7 +249,6 @@ def test_a_spent_budget_opens_grace_by_a_steer_counts_down_on_the_doors_results_
     assert results and "grace round(s) left" in results[-1].results[-1].content
 
 
-@pytest.mark.xfail(strict=True, reason="test_health T2: the door-script runtime settles by a count of yields")
 def test_a_slow_driver_still_ends_the_turn_at_the_spent_window():
     """As the spent-window test with the driver slow over each request (its model-turn record taking
     many loop passes, as on a loaded machine): the runtime steps on only once the driver has read
