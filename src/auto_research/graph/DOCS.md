@@ -278,16 +278,20 @@ nothing re-spawns recursively.
   `spawner.teardown_order()` when given. Reasons: "the run ended" (`end_run`), "the run was stopped" /
   "the run failed" (a stop's or a channel failure's cleanup), "the run's setup failed", and the run's
   last `finally` for whatever is still open.
-- `async end_units(run_control, monitor, reason, spawner=None)` — the spawned units closed leaf to root
-  (`spawner.close`), the resumed seats cancelled (bounded), then every open instance ended.
+- `async end_units(run_control, monitor, reason, spawner=None, *, finished=False)` — the spawned units closed
+  leaf to root (`spawner.close`), the resumed seats cancelled (bounded), then, for a run that finished
+  (`finished`), every inbox still pending cleared (`RunControl.clear_inboxes`, `inbox.cleared` "the run
+  ended": a finished run is never resumed, so nothing would deliver them), then every open instance ended. A
+  stopped or failed run (a run incident) is resumable and keeps its inboxes pending for the resume.
 - `take_stop(task) -> bool` — the run task takes the cancel that delivered a stop or a channel failure
   and spends any other counted with it; returns whether an outer cancel came along.
 - `open_sessions(run_control, spawner=None) -> list[(group, session)]` — every coding session open on
   the run, leaf to root (`spawner.teardown_order()`; a group the table does not hold after them, in
   opening order); the stop's step and `end_run` close them in this order.
-- `async end_run(run_control, *, sandboxes, mcp_client, launch, human_handler, monitor, spawner=None)` —
-  the run's own teardown when no stop's cleanup ran (D8, leaf to root): the spawned units, resumed
-  seats (bounded), the units' ends, REPLs, coding sessions left open (C2c), the units' processes (each
+- `async end_run(run_control, *, sandboxes, mcp_client, launch, human_handler, monitor, spawner=None,
+  finished=False)` — the run's own teardown when no stop's cleanup ran (D8, leaf to root): the spawned
+  units, resumed seats (bounded), a finished run's pending inboxes cleared (`finished`, set by
+  `_run_research` once the route returned whole), the units' ends, REPLs, coding sessions left open (C2c), the units' processes (each
   shell, each opener and each unit's `/tmp`), the run's toolkit views (`toolkit.view.release_error` on a
   failure), the store keys, the human channel.
 - `RunLaunch(run_id, monitor, recorded_ci=None)` — the launch step and its end as one seam (S13a): `start()` →
@@ -489,3 +493,4 @@ Compacted 2026-11-21 (D1) and 2026-12-01 (row 6a D); detail in git history.
 - 2026-12-16 — Module colead_shell, row ST4: the stop checklist's "child units closed leaf to root" is ✗, naming the children, when a child's close timed out or failed (it read ✓ after a `spawn.close_timeout`).
 - 2026-12-16 — Module colead_shell, row ST4 (F6): `Spawner.close_problems()` names only children still closing after the last close ("still closing after N s") or whose close failed; a late close stays the ledger's `spawn.close_timeout`.
 - 2026-12-17 — Row H1 (module ui_harness): `open_unit_instances` passes each starting seat's `runtime_name` to `open_instance`, so its `unit.spawn` names the harness.
+- 2026-12-17 — Row H6 (module ui_harness): a finished run clears every inbox still pending before its units' `unit.end` (`end_run`/`end_units` `finished=`, `RunControl.clear_inboxes`, `inbox.cleared` "the run ended"), so a steer no step read reads not delivered; a stopped or failed run keeps them for its resume (`tests/test_steers_run_end.py`).
