@@ -14,6 +14,8 @@ Quick, but the spawn-and-resume run (slow)."""
 from __future__ import annotations
 
 import asyncio
+import os
+from pathlib import Path
 
 import pytest
 
@@ -124,3 +126,57 @@ def test_h1_a_spawned_child_and_every_reopen_at_a_resume_name_the_harness(tmp_pa
     spawned = _spawned(_ledger(tmp_path))
     assert len(spawned[CHILD]) == 2 and len(spawned["reviewer"]) == 2, spawned
     assert [d.get("runtime") for d in spawned[CHILD] + spawned["reviewer"]] == ["auto_research"] * 4, spawned
+
+
+@pytest.mark.slow
+def test_h1_a_child_on_another_runtime_is_recorded_on_that_runtime(tmp_path, monkeypatch):
+    """Review ui_harness F3: a child whose member names ``claude-agent-sdk`` (the runtime registered, as the
+    invariant drivers register ``scripted``, to the scripted agent runtime) is spawned through ``spawn`` and
+    run by its ``SessionDriver``; its ``unit.spawn`` names that runtime, where every other test of the
+    record expects ``auto_research`` (``runtime_name``'s own fallback). The co-lead has no such test: launch
+    refuses a co-lead member naming a runtime (``check_unit_runtimes``: it is no unit and runs on
+    ``auto_research``), so its record can only ever be ``auto_research``."""
+    from unittest import mock
+
+    import yaml
+
+    from auto_research.config_paths import CONFIG_DIR_ENV
+    from auto_research.models import registry
+    from auto_research.units import runtime as units_runtime
+    from tests.invariants import drivers
+    from tests.invariants.drivers import CLAIM, report_content
+    from tests.seats import worker_topology
+    from tests.test_spawn import _human_report, _launch, _overseer_network
+    from tests.test_spawn_model import CHILD, _ledger, _run_with_two_worker_members
+
+    reviewer_net, child_net, _product, run_id, _seen = _run_with_two_worker_members(tmp_path, monkeypatch)
+    models_yaml = Path(os.environ[CONFIG_DIR_ENV]) / "models.yaml"
+    config = yaml.safe_load(models_yaml.read_text(encoding="utf-8"))
+    config["roles"]["analyst"]["members"].append(
+        {"name": "sdk", "provider": "anthropic", "model": "fake", "harness": "claude-agent-sdk"})
+    models_yaml.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    vendors = {"anthropic": child_net, "openai": child_net, "google": _overseer_network()}
+    monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
+    # The coordinator holds the coding pipeline, which runs on our own loop: it names its own member, so the
+    # role's other member may name a runtime (``check_unit_runtimes``).
+    topology = worker_topology(0, keep_models=True)
+    topology = topology.model_copy(update={"seats": tuple(
+        seat if seat.name != "analyst_lead" else seat.model_copy(
+            update={"edits": {**seat.edits, "model": "analyst/openai_stand_in"}}) for seat in topology.seats)})
+    reviewer_net.load([
+        ("spawn", {"definition": "analyst", "name": CHILD, "brief": "Say what the product holds.",
+                   "model": "analyst/sdk"}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        ("write_report", {"content": _human_report(CLAIM)}),
+        ("turn_end", {"summary": "filed"}),
+    ])
+    child_net.load([("write_report", {"content": report_content("worker", claim="The product holds two rows.")}),
+                    ("turn_end", {"summary": "filed"})])
+    with mock.patch.dict(units_runtime.RUNTIMES, {"claude-agent-sdk": drivers.SESSION_FACTORY}):
+        asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, topology=topology), timeout=300))
+
+    assert not reviewer_net.errors and not child_net.errors
+    assert not child_net.script, "the child ran its turn, on the scripted runtime registered for claude-agent-sdk"
+    spawned = _spawned(_ledger(tmp_path))
+    assert [d.get("runtime") for d in spawned[CHILD]] == ["claude-agent-sdk"], spawned
+    assert [d.get("runtime") for d in spawned["reviewer"]] == ["auto_research"], spawned
