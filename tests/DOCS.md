@@ -238,8 +238,37 @@ lock another session holds; its backend terminated while it waits). `test_store_
   passes; `test_unit_driver`'s `_Prompt` takes that wait. A driver slow over a request had let a door result arrive
   before the driver knew the request's calls (`test_no_request_after_a_spent_window[door-then-native]`, 1 in 48);
   `test_no_request_after_a_spent_window_with_a_slow_driver` reproduces it.
+  The wait's limit: it covers the event-read path only (the driver took each event and is back in its read); a driver
+  reacting to a wake keeps its read pending and reads as waiting, so `ScriptedRuntime` relies there on production's
+  own holds (the door's `result_held`, `SessionSpec.checked` for the runtime's own tool's result), which its spent-window
+  test exercises.
 - 2026-12-17 — Module test_health row T2: the door-script runtime (`doubles.DoorScriptRuntime`, used by
   `test_harness_driven`) steps on, after its request latency (50 passes), only once its queue is empty and the
   driver is back waiting in `next_event`, as row D1 did for `ScriptedRuntime`; the eager runtime still steps on at
   once. A driver slow over a request had left the door running requests past the spent window;
   `test_a_slow_driver_still_ends_the_turn_at_the_spent_window` lost its strict marker.
+  The wait's limit: it covers the event-read path only; the driver's reaction to a wake (a door result's poke: the caps
+  check, a grace steer) keeps its read pending and is not seen, so that reaction is covered by the fixed floor of
+  `_REQUEST_PASSES` (50) loop passes before each wait, and a reaction longer than the floor is not.
+- 2026-12-17 — Module test_health row S1: the oracle's tree snapshot (`tests/invariants/drivers.py`) passes over
+  `ui/web/node_modules/.vite` only, the cache Vitest rewrites at each run, so a web suite running beside an invariant
+  test no longer reads as a write of the turn; a write elsewhere under `node_modules` is still seen (guard in
+  `tests/invariants/test_drivers.py`).
+- 2026-12-17 — Module test_health row E1: `tests/test_env_reconcile_progress.py` judges the build's window from
+  `env.build.start` to `env.build` (at least two heartbeats naming the built environment, the last naming `ar-built`,
+  none after the result; a heartbeat before the start names no environment), since the reconcile thread's checks can
+  outlast one heartbeat interval under load.
+- 2026-12-17 — Module test_health row C2: `tests/test_sandbox.py`'s unknown-tool test asserted the retired exit code 127;
+  an unknown name is the guard's "no such tool found", nothing dispatched or recorded, and the test reads that
+  (commit ced5cab).
+- 2026-12-17 — Module test_health review fixes F2, F3, F6: `test_no_request_after_a_spent_window_with_a_slow_driver`
+  slows the driver in counted loop passes, not wall-clock sleeps: the ledger line of the window's last request waits
+  until the runtime has either stepped on (`session.asked > allowed`) or is held by the driver
+  (`ScriptedRuntime.held_by_driver`: waiting in its wait for the driver, in its own tool's `checked`, or its turn
+  over), so the old runtime (steps on once the queue is empty) fails it 10 of 10 where it failed 6 of 7 before, and the
+  current one passes; `_Prompt.steer` takes counted passes (`_STEER_PASSES`) too. Only the `door-then-native` order
+  stayed: `native-then-door` passed the old runtime, and dropping `native_checked` failed neither it nor the plain test.
+  Both runtime doubles' wait for the driver ends at an interrupt (`_stop`, and the interrupt wakes the wait), as the
+  SDK runtime's `_until` releases on it (`test_an_agent_runtime_double_waiting_for_the_driver_ends_the_wait_at_its_interrupt`
+  in `tests/test_doubles.py`); both classes' comments, and the D1 and T2 lines above, state the wait's limit (the
+  event-read path; the wake path by `_REQUEST_PASSES` in `DoorScriptRuntime`, by production's holds in `ScriptedRuntime`).

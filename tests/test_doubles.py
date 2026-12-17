@@ -316,3 +316,40 @@ def test_a_fake_sandbox_given_the_unit_s_shell_forwards_shell_calls_to_it():
     assert answer == {"exit_code": 0, "stdout": "ran ls", "stderr": ""}
     assert shell.calls == [("mcp.builtin.bash_exec", {"command": "ls"})]
     assert sandbox.mcp_calls == [("mcp.builtin.bash_exec", {"command": "ls"})]
+
+
+@pytest.mark.parametrize("kind", ["scripted", "door-script"])
+def test_an_agent_runtime_double_waiting_for_the_driver_ends_the_wait_at_its_interrupt(kind):
+    """The wait for the driver of the two agent runtime doubles ends at an interrupt, as
+    ``claude_agent_sdk``'s ``_until`` releases on one: with nobody reading its events the runtime
+    waits (counted loop passes), is interrupted, and its turn ends on ``Stopped(interrupted)``."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from auto_research.harness.runtime import Request, Stopped
+    from auto_research.models.types import ModelMessage, ModelResponse
+
+    async def go():
+        if kind == "scripted":
+            async def respond(conversation, definitions):
+                return ModelResponse(stop="end_turn", content="done")
+
+            runtime = doubles.ScriptedRuntime(SimpleNamespace(), respond=respond)
+            await runtime.start(SimpleNamespace(system="", history=[], door=SimpleNamespace(list_tools=list)))
+            events = runtime._events
+        else:
+            runtime = doubles.DoorScriptRuntime([doubles.Stop()], door=None)
+            events = runtime.events
+        await runtime.send(ModelMessage(role="user", content="go"))
+        for _ in range(500):
+            await asyncio.sleep(0)
+        waiting = not runtime._turn.done()  # nobody reads: the runtime holds at its first wait or its request's
+        await runtime.interrupt()
+        for _ in range(500):
+            await asyncio.sleep(0)
+        assert runtime._turn.done()
+        return waiting, [events.get_nowait() for _ in range(events.qsize())]
+
+    waiting, emitted = asyncio.run(go())
+    assert waiting
+    assert isinstance(emitted[-1], Stopped) and emitted[-1].interrupted, emitted

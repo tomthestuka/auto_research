@@ -210,6 +210,8 @@ def test_a_text_taken_but_never_read_before_the_acceptance_points_to_itself_next
 
 
 _SPENT = {"react_loop_cap": 2, "react_loop_absolute_cap": 20, "react_grace_rounds": 2}
+#: Loop passes a runtime's steer takes (an RPC the driver waits on), counted, never a wall-clock wait.
+_STEER_PASSES = 10
 
 
 class _Prompt(ScriptedRuntime):
@@ -224,7 +226,8 @@ class _Prompt(ScriptedRuntime):
         return await super()._model(conversation, definitions)
 
     async def steer(self, text: str, *, figures=()) -> str | None:
-        await asyncio.sleep(0.01)  # a steer is a request to the runtime: the driver waits on it
+        for _ in range(_STEER_PASSES):  # a steer is a request to the runtime: the driver waits on it
+            await asyncio.sleep(0)
         return await super().steer(text)
 
 
@@ -306,26 +309,30 @@ def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
     assert not turn.filed
 
 
-@pytest.mark.parametrize("batch", ["door+native", "native+door"], ids=["door-then-native", "native-then-door"])
-def test_no_request_after_a_spent_window_with_a_slow_driver(batch, tmp_path, monkeypatch):
+def test_no_request_after_a_spent_window_with_a_slow_driver(tmp_path, monkeypatch):
     """As :func:`test_no_request_after_a_spent_window` with the driver slow over the window's last
-    request (its first ledger line taking many loop passes, as on a loaded machine): the runtime
-    calls its tools only once the driver has read the request and waits for its next event, as
-    an SDK's pre-tool hook holds them, so the request's last result is still held until the caps
-    check ran and the turn ends before the runtime samples again."""
+    request (its ledger line for the request's own tool waiting, in loop passes, until the runtime has either stepped
+    on or is held by the driver): the runtime calls its tools only once the driver has read the
+    request and waits for its next event, as an SDK's pre-tool hook holds them, so the request's
+    last result is still held until the caps check ran and the turn ends before the runtime
+    samples again. A runtime that stepped on at once (the queue empty, the driver not yet back)
+    sends its next request before the driver knows the calls: this fails it every time (10 of
+    10). Only the door result first is the case: with the runtime's own tool first the old runtime
+    passed too (its own result is held until the driver read it), so that order pins nothing here."""
     from auto_research.agents.loop_hooks import RoleHost
     from auto_research.harness.loop import ReactBudgetExhausted
     from auto_research.harness.runtime import RUNTIME_TOOL_CALL_EVENT
 
     allowed = _SPENT["react_loop_cap"] + _SPENT["react_grace_rounds"]
-    record, lines = RoleHost.record, []
+    record, lines, factories = RoleHost.record, [], []
 
     async def slow(self, kind, **kwargs):  # the ledger's write, slowed (load lies outside the code)
         if kind == RUNTIME_TOOL_CALL_EVENT:
             lines.append(kind)
             if len(lines) == allowed:  # the window's last request: its runtime tool's line
-                for _ in range(500):
-                    await asyncio.sleep(0)
+                (session,) = factories[0].sessions
+                while not (session.asked > allowed or session.held_by_driver):
+                    await asyncio.sleep(0)  # as long as the runtime goes on without the driver
         return await record(self, kind, **kwargs)
 
     monkeypatch.setattr(RoleHost, "record", slow)
@@ -333,8 +340,9 @@ def test_no_request_after_a_spent_window_with_a_slow_driver(batch, tmp_path, mon
     async def go():
         async with open_run(tmp_path, config=_SPENT) as run:
             factory = _on_session(run, "worker", runtime=_Prompt)
+            factories.append(factory)
             step = run.harness_call("worker", "list_env").step()
-            item = {"door+native": [step, ("Read", {})], "native+door": [("Read", {}), step]}[batch]
+            item = [step, ("Read", {})]  # the door result first, then the runtime's own tool's
             turn = await run.turn("worker", [item] * allowed)
             return turn, factory.sessions
 
