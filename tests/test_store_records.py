@@ -1011,18 +1011,13 @@ def test_an_orphan_adopted_at_its_failed_generation_still_carries_the_flag(world
     import psycopg
     from psycopg.types.json import Jsonb
 
-    from auto_research.store import records as records_module
-
     recipe = {"kind": "k", "subject": "s7-orphan", "tool": PRODUCE, "algorithm_version": "1", "settings": {},
               "inputs": []}
     with psycopg.connect(world.credentials.dsn(), autocommit=True) as conn:  # an earlier attempt gave up
         h = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]["recipe_hash"]
         conn.execute("SELECT catalog.fail(%s, %s)", (h, "an earlier attempt"))
     with pytest.MonkeyPatch.context() as runtime_died:
-        def died_first(self):
-            raise OSError("the runtime died before the release")
-
-        runtime_died.setattr(records_module.StoreRecords, "_release", died_first)
+        _release_fails_at_the_first_close(runtime_died, "the runtime died before the release")
         _out, died = world.call(PRODUCE, {"subject": "s7-orphan", "commit": False})
     assert "failed" in died.flags and _state_of(world, h) == "claimed"
     (obj,) = died.writes
@@ -1150,26 +1145,57 @@ def test_a_call_that_committed_leaves_its_product_committed(world):
         assert "fail" not in [a for a, *_ in _events_of(world, recipe_hash)]
 
 
-def test_a_release_the_catalog_cannot_record_is_retried_after_the_next_call(world, monkeypatch):
-    """A claim the catalog could not give up at the call's end is named in the call's text and given up
-    after the unit's next call, never dropped."""
+def _release_fails_at_the_first_close(patcher, why: str = "catalog away") -> None:
+    """Production's ``StoreRecords._release``, except at the first call's close (its second run: the
+    first is that call's open), where it raises once: the catalog away, or the runtime dead, then."""
     from auto_research.store import records as records_module
 
-    original, calls = records_module.StoreRecords._release, []
+    original, runs = records_module.StoreRecords._release, []
 
-    def flaky(self, *args, **kwargs):
-        calls.append(1)
-        if len(calls) == 1:
-            raise OSError("catalog away")
-        return original(self, *args, **kwargs)
+    def fails_once(self):
+        runs.append(1)
+        if len(runs) == 2:
+            raise OSError(why)
+        return original(self)
 
-    monkeypatch.setattr(records_module.StoreRecords, "_release", flaky)
+    patcher.setattr(records_module.StoreRecords, "_release", fails_once)
+
+
+def test_a_release_the_catalog_cannot_record_is_retried_after_the_next_call(world, monkeypatch):
+    """A claim the catalog could not give up at the call's end is named in the call's text and given up
+    by the unit's next call, never dropped."""
+    _release_fails_at_the_first_close(monkeypatch)
     out, _killed = world.call(PRODUCE, {"subject": "s7-away", "abandon": True})
     assert "could not be given up" in out.text
     recipe_hash = _subject_product(world, "s7-away")
     assert _state_of(world, recipe_hash) == "claimed"
     world.call(PRODUCE, {"subject": "s7-away-next"})
     assert _state_of(world, recipe_hash) == "failed"
+
+
+def test_a_retry_after_a_release_the_catalog_could_not_record_reads_clean(world, monkeypatch, tmp_path):
+    """Review F1: the catalog is away at a killed call's close, and the unit's next call is the retry.
+    The next call's open gives the claim up before the call runs, so the retry is a new generation
+    (never a renewal of the failed one) and a later read of what it made is clean."""
+    _release_fails_at_the_first_close(monkeypatch)
+    out, killed = world.call(PRODUCE, {"subject": "s7-away-retry", "abandon": True})
+    assert "could not be given up" in out.text and killed.flags == ["failed"]
+    _out, made = world.call(PRODUCE, {"subject": "s7-away-retry"})
+    (obj,) = made.writes
+    recipe_hash = _product_of(world, obj.key)
+    assert [a for a, *_ in _events_of(world, recipe_hash) if a.startswith("claim")] == ["claim", "claim.retry"]
+    world.later_run(tmp_path)
+    _out, reader = world.call(READ, {"src": _record(obj)})
+    assert reader.flags == []
+
+
+def test_another_units_live_claim_outlasts_this_units_call(world):
+    """Review F4: the release gives up only the claims of the unit's own login; another unit's claim,
+    live while this unit's call runs, is still ``claimed`` after the call closes."""
+    theirs = _being_made(world, "s7-theirs")
+    _out, made = world.call(PRODUCE, {"subject": "s7-mine"})
+    assert made.writes and _state_of(world, theirs) == "claimed"
+    assert "fail" not in [a for a, *_ in _events_of(world, theirs)]
 
 # -- the tool set (RT3) ----------------------------------------------------------------------------
 
