@@ -338,7 +338,8 @@ Async-first throughout ([CLAUDE.md §10](../../.claude/rules/testing.md#10-tech-
   `guard.channel.Inbox` hook shows its seat an `inbox.shown` line (`shown(key, entries, turn=)`,
   `{to, msg_ids, turn}`, after the conversation's `user` part: a crash between the two shows a text
   twice at the resume, never loses one) and every batch cleared unshown an `inbox.cleared` line
-  (`clear_inbox(key, reason=)`: the `/steer` clear, a seat whose resumed turn ended the run).
+  (`clear_inbox(key, reason=)`: the `/steer` clear, a seat whose resumed turn ended the run;
+  `clear_inboxes(reason=)` clears every seat's, a finished run's end, "the run ended", row H6).
   `add_steer` returns whether it queued: every put has an id (`msg_id`, else a uuid); a put whose id
   the run recorded and did not clear (this process, or restored) is **dropped**, so a re-issued put
   reaches its seat once; an id names one delivery (a child's `report/<child>/<key>/<n>`, a query's
@@ -671,3 +672,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-16 — Module colead_shell, row ST2: `RunControl.request_stop` and `fail` halt every open coding session at the request (`AuthoringSession.halt`), so from the stop nothing new starts in the coding pipeline.
 - 2026-12-16 — Module colead_shell, stop join fix: `request_stop` and `fail` pass the run's control to each session's halt (`AuthoringSession.halt(control)`), at whose stop a gate the halt ends holds.
 - 2026-12-16 — `run_access.rows_from(..., needles=)`: a filtered read of a ledger's new lines (`read_rows`' own filter).
+- 2026-12-17 — Row H6 (module ui_harness): `RunControl.clear_inboxes(reason=)` clears every pending inbox, each recorded `inbox.cleared`; a finished run calls it before its units end (`graph.runtime.end_units`).
