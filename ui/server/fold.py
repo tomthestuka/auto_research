@@ -34,6 +34,7 @@ from ui.server.models import (
     StopUpdate,
     StreamEvent,
     PlainSegment,
+    UnitSteer,
     UnitUpdate,
 )
 
@@ -105,6 +106,9 @@ COMMANDS = frozenset({"status", "steer", "stop", "help"})
 STEER = "steer"
 #: The line the run's notice to the human is recorded as (``hitl.edge``): the stop's landing checklist is one.
 HITL_NOTICE = "hitl.notice"
+#: A unit's inbox lines (``run_control.INBOX_PUT``, ``INBOX_SHOWN``, ``INBOX_CLEARED``): a put queues a text, a
+#: shown line delivers it in a turn, a cleared line ends it undelivered.
+INBOX_PUT, INBOX_SHOWN, INBOX_CLEARED = "inbox.put", "inbox.shown", "inbox.cleared"
 #: A stop's states while the run still closes (the rest are final: the run ended, or a resume).
 STOP_ACTIVE = frozenset({"requested", "stopping"})
 
@@ -155,6 +159,7 @@ class RunView:
         self._at: str | None = None  # the ledger time of the last row applied
         self._since: dict[str, tuple[str, str | None]] = {}  # instance -> (status its rows give, when it began)
         self._steer_to: str | None = None  # the unit the last steer went to (its reply's line names none)
+        self._steers: dict[str, dict[str, dict[str, Any]]] = {}  # instance -> msg id -> the human's steer, as put
         #: The sequence of the last row applied (0 before any).
         self.seq = 0
 
@@ -221,6 +226,7 @@ class RunView:
             self._launch_row(event, data)
         touched += self._link_row(event, data, actor)
         touched += self._stop_row(event, data, row)
+        touched += self._steer_row(event, data)
         if event == RUN_START:
             if not self._launched:  # the run's first start; a resume's run.start repeats it and reads as none
                 touched.append(self._entry(row, "run", sender="run", run="started", text=[]))
@@ -292,6 +298,31 @@ class RunView:
             touched += self._converse(event, data, actor, row)
         return [key for key in touched if key[0] != "unit" or key[1] in self._units]
 
+    def _steer_row(self, event: str, data: Mapping[str, Any]) -> list[tuple[str, Any]]:
+        """Fold an inbox line into the human's steers to the unit it names (``to``); return the unit's key.
+        A put from the human of kind steer opens one queued (a put of an id it holds, a ``requeued`` one,
+        queues it again); a shown line delivers the ids it names in its ``turn``; a cleared line ends them
+        not delivered with its ``reason``. Every other text an inbox takes is no steer and is not kept."""
+        to = data.get("to")
+        if event not in (INBOX_PUT, INBOX_SHOWN, INBOX_CLEARED) or not isinstance(to, str):
+            return []
+        steers = self._steers.setdefault(to, {})
+        if event == INBOX_PUT:
+            msg_id = _text(data.get("msg_id"))
+            if msg_id is None or data.get("from") != HUMAN or data.get("kind") != STEER:
+                return []
+            steer = steers.setdefault(msg_id, {"msg_id": msg_id, "text": str(data.get("text") or ""),
+                                               "sent_at": self._at})
+            steer.update(state="queued", state_at=None, turn=None, reason=None)
+            return [("unit", to)]
+        named = [steers[i] for i in data.get("msg_ids") or () if isinstance(i, str) and i in steers]
+        for steer in named:
+            if event == INBOX_SHOWN:
+                steer.update(state="delivered", state_at=self._at, turn=_text(data.get("turn")))
+            else:
+                steer.update(state="not_delivered", state_at=self._at, reason=_text(data.get("reason")))
+        return [("unit", to)] if named else []
+
     def _link_row(self, event: str, data: Mapping[str, Any], actor: str | None) -> list[tuple[str, Any]]:
         """Fold a coding pipeline line into its link; return the keys it changed. A link is identified by the
         ``group`` and ``brief_id`` every line of its session carries."""
@@ -329,7 +360,7 @@ class RunView:
             call, index = self._filed_by(actor or holder, group, brief)
             self._links[key] = {"group": group, "holder": holder, "number": number, "tag": None, "tool": None,
                                 "toolkit": _text(data.get("toolkit")), "coder": _text(data.get("coder")),
-                                "status": "coding", "submissions": [], "commit": None, "call": call,
+                                "runtime": None, "status": "coding", "submissions": [], "commit": None, "call": call,
                                 "brief_index": index, "last_seq": None, "restoring": False}
             self._coleads[colead_of(holder, number)] = key
             return [("link", key), ("unit", colead_of(holder, number))]
@@ -344,6 +375,7 @@ class RunView:
         elif event == "coder.session_start":
             link["tag"] = data["link"] if type(data.get("link")) is int else link["tag"]
             link["tool"] = _text(data.get("tool")) or link["tool"]
+            link["runtime"] = _text(data.get("runtime")) or link["runtime"]
             if status != "committed":  # a link a stop ended is restored by a new session of the same link
                 link["status"] = "coding"
         elif event == LINK_REOPEN:
@@ -565,7 +597,8 @@ class RunView:
         unit["resumes"] = None
         unit.update(definition=definition, kind=KINDS.get(definition, "unit"),
                     parent=None if definition == "overseer" else data.get("parent"),
-                    model=data.get("model") or unit["model"])
+                    model=data.get("model") or unit["model"],
+                    runtime=_text(data.get("runtime")) or unit["runtime"])
         return unit
 
     @staticmethod
@@ -642,7 +675,7 @@ class RunView:
             link = self._links[name]
             return LinkUpdate(
                 id=name, holder=link["holder"], number=link["number"], tool=link["tool"], toolkit=link["toolkit"],
-                coder=link["coder"], colead=colead_of(link["holder"], link["number"]), call=link["call"],
+                coder=link["coder"], runtime=link["runtime"], colead=colead_of(link["holder"], link["number"]), call=link["call"],
                 brief_index=link["brief_index"], status=link["status"],
                 submissions=[LinkSubmission(**sub) for sub in link["submissions"]], commit=link["commit"],
                 cost_usd=self._link_spend.get((link["group"], link["tag"])), last_seq=link["last_seq"])
@@ -655,7 +688,8 @@ class RunView:
                           model_id=unit["turn_model"] or unit["booked_model"], runtime=unit["runtime"],
                           status=status, cost_usd=self._spend.get(name, 0.0),
                           stopped_by=unit["stopped_by"], link=self._coleads.get(name), since=since[1],
-                          can_steer=self._running() and unit["kind"] == "unit" and status != "stopped")
+                          can_steer=self._running() and unit["kind"] == "unit" and status != "stopped",
+                          steers=[UnitSteer(**steer) for steer in self._steers.get(name, {}).values()])
 
     def _send(self, touched: list[tuple[str, Any]], seq: int) -> list[StreamEvent]:
         """Rebuild each touched entity; send and keep those that changed, at ``seq``."""

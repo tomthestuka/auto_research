@@ -115,15 +115,22 @@ and keys it reads are module constants.
   turn writes no turn line). While the run reads dead (no end, its process gone: a kill writes no
   `unit.end`), a unit working or waiting reads `stopped`, `stopped_by` None, and reads as its rows left it
   once the process lives again (a resume; main's round-3 ruling 3); a parent's stop stays final. Spend: `cost.call`
-  `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped. `since` (row SV of
+  `total_cost_usd` by `data.instance`. `can_steer`: the run runs, kind `unit`, not stopped. `steers` (row H5 of
+  ui_harness, `UnitSteer`): the steers the human sent the unit, in the order first put, from its inbox lines
+  (`_steer_row`, keyed by the line's `to`): an `inbox.put` with `from` human and `kind` steer opens one `queued`
+  (`sent_at` its `created_at`; a later put of the same `msg_id`, a `requeued` one, queues it again, `turn` and
+  `state_at` cleared); `inbox.shown` naming its id makes it `delivered` (`turn`, `state_at`); `inbox.cleared`
+  naming it `not_delivered` (`reason`, `state_at`). A report, a peer's message, a human reply and a notice reach
+  the same inbox and are no steer. `since` (row SV of
   ui_attention): the `created_at` of the row at which the status the rows give last changed; a status liveness
   alone changes (`set_alive`: a working unit of a run reading dead shows `stopped`) keeps that row's time, so
   liveness changes no `since` (a run with an end reads the same alive or not). What model a unit runs (row M1 of
   ui_launch_nav): `provider` is its latest `cost.call` (by `data.instance`) whose `data.role` is not `coder`
   (the pipeline books its coder's calls under the holder's instance with role `coder`: they belong to the link,
   not to the holder; the spend still counts in `cost_usd`); `model_id` its latest `unit.turn.start`
-  `data.model` (by actor), else its latest such `cost.call`'s `model`; `runtime` its latest `session.open`
-  `data.runtime` or `unit.turn.start` `data.runtime` (by actor): None where neither names it, never inferred.
+  `data.model` (by actor), else its latest such `cost.call`'s `model`; `runtime` (its harness) its latest `session.open`
+  `data.runtime`, `unit.turn.start` `data.runtime` (by actor) or `unit.spawn` `data.runtime` (row H2 of ui_harness: a
+  spawn, also a resume's reopen, names it before any turn): None where none names it, never inferred.
   `model` stays the member its spawn recorded.
 - Run (row S1b, main's round-2 ruling 8): its state is `run_access.run_summary`'s, read from the rows alone.
   The run has an **end** when the last row read is a `run.end` (`monitor.events.RUN_END`, the line a run's
@@ -367,7 +374,7 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - `routes.PREFLIGHT` (`hitl.router.PREFLIGHT`, the launch ping's asker); `routes._waiting(summary)`;
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
 - `routes._launching(summary)`, `routes._item(summary)` (row L1).
-- `models.LinkUpdate` (`number`, `colead`, `call`, `brief_index`, `last_seq`), `LinkSubmission`, `LinkStatus`,
+- `models.LinkUpdate` (`number`, `colead`, `call`, `brief_index`, `last_seq`, `runtime`), `LinkSubmission`, `LinkStatus`,
   `LinkEntry`, `LinkActivity`; `fold.colead_of(holder, number)`, `fold.link_activity(rows, link, after)`, `LINK_OPEN`,
   `LINK_REOPEN`, `LINK_CLOSED`, `CHAIN_STOPPED`, `FILING_EVENT`, `BRIEF_ID`, `CODER_LINES`, `LINK_ENDED`, `_segment`;
   `fold._link_row`, `_filed_by`, `_submission`; `routes.activity`.
@@ -474,3 +481,9 @@ A socket file is never read as a running run. Each call uses a fresh client and 
 - 2026-12-16 — Row C1 of ui_launch_nav: a `run.resume.refused` line folds into a `notice` marked `run: refused` (`RunMark`
   gains `refused`), with the run's own summary as its text; the server's own words in `talk.py` (a run not running, not
   answering, timed out or broken off) are plain sentences, "UI socket" no longer shown. OpenAPI regenerated.
+- 2026-12-16 — Row H2 of ui_harness: the fold reads an agent's `runtime` from its `unit.spawn` line (a later turn start or
+  `session.open` refines it); `LinkUpdate` gains `runtime`, the coder's harness from the link's latest
+  `coder.session_start`, None when unnamed. OpenAPI and `api.ts` regenerated.
+- 2026-12-16 — Row H5 of ui_harness (a steer looked dropped once the panel closed): `UnitUpdate.steers`
+  (`UnitSteer {msg_id, text, sent_at, state, state_at, turn, reason}`), folded from the unit's `inbox.put`,
+  `inbox.shown` and `inbox.cleared` lines, the human's steers only. OpenAPI and `api.ts` regenerated.

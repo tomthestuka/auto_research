@@ -898,6 +898,19 @@
             "title": "Number",
             "type": "integer"
           },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The coder's harness (the pipeline it runs on): the `runtime` of the link's latest `coder.session_start`; None: not recorded (never inferred).",
+            "title": "Runtime"
+          },
           "status": {
             "enum": [
               "coding",
@@ -1981,6 +1994,91 @@
         "title": "UnitSessionTurn",
         "type": "object"
       },
+      "UnitSteer": {
+        "additionalProperties": false,
+        "description": "One steer the human sent a unit, as its ledger lines record it (row H5 of ui_harness): ``inbox.put``\n(``from`` human, ``kind`` steer) queues it; ``inbox.shown`` naming its id delivers it; ``inbox.cleared``\nnaming it ends it undelivered; a ``requeued`` put queues it again.",
+        "properties": {
+          "msg_id": {
+            "description": "The inbox id its `inbox.put` recorded.",
+            "title": "Msg Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `inbox.cleared` reason it was not delivered; None otherwise.",
+            "title": "Reason"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was sent: the ledger time (ISO 8601) of its first `inbox.put`.",
+            "title": "Sent At"
+          },
+          "state": {
+            "description": "`queued`: waiting for the unit's next step; `delivered`: a turn was shown it (`inbox.shown`); `not_delivered`: cleared unread (`inbox.cleared`).",
+            "enum": [
+              "queued",
+              "delivered",
+              "not_delivered"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "state_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The ledger time of the line that set a state other than queued; None while queued.",
+            "title": "State At"
+          },
+          "text": {
+            "description": "The text the human sent, as recorded.",
+            "title": "Text",
+            "type": "string"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The turn whose `inbox.shown` delivered it; None otherwise.",
+            "title": "Turn"
+          }
+        },
+        "required": [
+          "msg_id",
+          "text",
+          "sent_at",
+          "state",
+          "state_at",
+          "turn",
+          "reason"
+        ],
+        "title": "UnitSteer",
+        "type": "object"
+      },
       "UnitUpdate": {
         "additionalProperties": false,
         "description": "One unit instance's box in the run's tree.",
@@ -2086,7 +2184,7 @@
               }
             ],
             "default": null,
-            "description": "The agent runtime its latest `session.open` or turn start recorded; None: not recorded (never inferred).",
+            "description": "The agent runtime (its harness) its latest `session.open`, turn start or `unit.spawn` recorded; None: not recorded (never inferred).",
             "title": "Runtime"
           },
           "since": {
@@ -2113,6 +2211,14 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "steers": {
+            "description": "The steers the human sent it, in the order first sent, each with where it stands.",
+            "items": {
+              "$ref": "#/components/schemas/UnitSteer"
+            },
+            "title": "Steers",
+            "type": "array"
           },
           "stopped_by": {
             "anyOf": [

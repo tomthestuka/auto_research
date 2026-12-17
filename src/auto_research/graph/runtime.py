@@ -1097,12 +1097,15 @@ async def open_unit_instances(seats: Sequence[Any], monitor: Any) -> None:
     opener = getattr(monitor, "open_instance", None)
     if opener is None:
         return
+    from auto_research.units.runtime import runtime_name
+
     for seat in seats:
         key = getattr(seat, "agent_key", None)
         definition = getattr(getattr(seat, "definition", None), "name", None)
         if key and isinstance(definition, str):
             parent = getattr(seat, "parent_instance", None)
-            await opener(key, definition=definition, **({"parent": parent} if parent else {}))
+            await opener(key, definition=definition, runtime=runtime_name(seat),
+                         **({"parent": parent} if parent else {}))
 
 
 async def close_unit_instances(monitor: Any, reason: str, spawner: Any = None) -> None:
@@ -1121,13 +1124,19 @@ async def close_unit_instances(monitor: Any, reason: str, spawner: Any = None) -
         pass
 
 
-async def end_units(run_control: RunControl, monitor: Any, reason: str, spawner: Any = None) -> None:
+async def end_units(
+    run_control: RunControl, monitor: Any, reason: str, spawner: Any = None, *, finished: bool = False,
+) -> None:
     """The run's units end, leaf to root (user ruling 2026-11-23): the spawned units first, each with
     its processes, deepest first (``spawner.close``, the run's spawn registry; it shuts the spawn door);
     then the seats a text resumed are cancelled (bounded; a timeout is recorded), so nothing a unit
     does follows its ``unit.end``; then every instance still open ends on the ledger in the run's
     order (:func:`close_unit_instances`). A seat woken as the run ended (D5) would otherwise outlive
-    it: its resume restarts a sandbox and spends after the run's end."""
+    it: its resume restarts a sandbox and spends after the run's end.
+
+    ``finished``: the run finished, so no resume follows (``graph.router.resume_refusal``): every text
+    still pending in an inbox is cleared before the units' ends, recorded ``inbox.cleared`` "the run
+    ended" (``RunControl.clear_inboxes``; row H6). A stopped or failed run keeps them for its resume."""
     if spawner is not None:
         await spawner.close()
     try:
@@ -1138,6 +1147,8 @@ async def end_units(run_control: RunControl, monitor: Any, reason: str, spawner:
             summary=f"Channel tasks outlived the run's teardown: {exc}",
             data={"error": repr(exc)},
         )
+    if finished:
+        run_control.clear_inboxes(reason="the run ended")
     await close_unit_instances(monitor, reason, spawner)
 
 
@@ -1171,13 +1182,15 @@ async def end_run(
     human_handler: HumanHandler | None,
     monitor: Any,
     spawner: Any = None,
+    finished: bool = False,
 ) -> None:
     """The run's own teardown when no stop's cleanup ran, leaf to root (D8): the spawned units with
     their processes, deepest first (``spawner``, :func:`end_units`), the seats a text resumed
-    (bounded), the units' ends on the ledger, each REPL, the coding sessions still open or
-    whose close raised (C2c), the units' processes (each shell server, then each opener and each
-    unit's ``/tmp``, :class:`UnitProcesses`), the store keys, then the human channel."""
-    await end_units(run_control, monitor, "the run ended", spawner)
+    (bounded), a finished run's pending inboxes cleared (``finished``), the units' ends on the ledger,
+    each REPL, the coding sessions still open or whose close raised (C2c), the units' processes (each
+    shell server, then each opener and each unit's ``/tmp``, :class:`UnitProcesses`), the store keys,
+    then the human channel."""
+    await end_units(run_control, monitor, "the run ended", spawner, finished=finished)
     for sandbox in sandboxes:
         await _closed("sandbox", sandbox.shutdown, monitor)
     # The toolkit, after the units' processes and before the tools server (leaf to root, D8): every
@@ -1704,6 +1717,7 @@ async def _run_research(
         launch.hold(run_control)  # the keys, revoked by the stop's cleanup too (leaf to root)
         run_control.register_run_task(asyncio.current_task())
         cleaned = False  # set once a stop's (or a channel failure's) cleanup has torn the run down
+        finished = False  # set once the route returned whole: the teardown clears what no resume delivers
         _restore_signals = _install_interrupt_signals(run_control) if install_signal_handlers else None
 
         # Every seat, wired as one function wires them for the run path and for the drivers that run
@@ -1835,6 +1849,7 @@ async def _run_research(
             if run_control.fatal is not None:
                 # A channel task failed the run as the root's last turn returned (D6).
                 raise run_control.fatal
+            finished = True
         except asyncio.CancelledError:
             fatal = run_control.fatal
             if fatal is not None and not run_control.stop_requested:
@@ -1913,7 +1928,7 @@ async def _run_research(
                 await end_run(
                     run_control, sandboxes=wired.sandboxes, mcp_client=wired.mcp_client,
                     launch=launch, human_handler=human_handler, monitor=run_monitor,
-                    spawner=wired.spawner,
+                    spawner=wired.spawner, finished=finished,
                 )
     finally:
         # Whatever ended the run (an outer cancel in the teardown, a stop step that timed out): no key

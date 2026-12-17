@@ -53,20 +53,31 @@ def _run_link(page, state: str):
 RUN_NODE_WIDTH, READABLE_ZOOM = 196, 0.8
 
 
-def _clear_of_the_panel(page, panel, width: int) -> None:
-    """Every node of the map lies inside the map's visible part, clear of the open ``panel``, drawn at least at the
-    readable zoom (ui_attention: the refit leaves the inspector's room)."""
+def _clear_of_the_panel(page, panel, width: int, *, whole: bool) -> None:
+    """Every node of the map lies clear of the open ``panel``, drawn at least at the readable zoom, and the selected
+    node inside the map's visible part; ``whole``: every node inside it, for a tree that fits there. The view beside
+    a panel (ui/web DOCS "Room beside a panel"; ui_attention, main's ruling on ui_harness): the whole graph when it
+    reads there, else the readable zoom with the selected node in the pane and the rest a pan away."""
     box = panel.bounding_box()
     canvas = page.locator(".react-flow").first.bounding_box()
     nodes = [n.bounding_box() for n in page.locator(".react-flow__node").all()]
-    assert box and canvas and nodes, (box, canvas, nodes)
+    chosen = page.locator('.react-flow__node:has([aria-pressed="true"])').bounding_box()
+    assert box and canvas and nodes and chosen, (box, canvas, nodes, chosen)
+
+    def inside(node) -> bool:
+        return (node["x"] >= canvas["x"] - 1 and node["x"] + node["width"] <= canvas["x"] + canvas["width"] + 1
+                and node["y"] >= canvas["y"] - 1 and node["y"] + node["height"] <= canvas["y"] + canvas["height"] + 1)
+
     for node in nodes:
-        apart = (node["x"] + node["width"] <= box["x"] + 1 or node["x"] >= box["x"] + box["width"] - 1
-                 or node["y"] + node["height"] <= box["y"] + 1 or node["y"] >= box["y"] + box["height"] - 1)
-        inside = (node["x"] >= canvas["x"] - 1 and node["x"] + node["width"] <= canvas["x"] + canvas["width"] + 1
-                  and node["y"] >= canvas["y"] - 1 and node["y"] + node["height"] <= canvas["y"] + canvas["height"] + 1)
-        assert apart and inside, (width, node, box, canvas)
+        # the part the map's pane shows (a node a pan away is cut at the pane's edge)
+        left, top = max(node["x"], canvas["x"]), max(node["y"], canvas["y"])
+        right = min(node["x"] + node["width"], canvas["x"] + canvas["width"])
+        bottom = min(node["y"] + node["height"], canvas["y"] + canvas["height"])
+        apart = (right <= left or bottom <= top or right <= box["x"] + 1 or left >= box["x"] + box["width"] - 1
+                 or bottom <= box["y"] + 1 or top >= box["y"] + box["height"] - 1)
+        assert apart and (inside(node) or not whole), (width, node, box, canvas)
         assert node["width"] >= READABLE_ZOOM * RUN_NODE_WIDTH - 1, (width, node["width"])
+    assert inside(chosen), (width, chosen, canvas)
 
 
 # ── configure, check, launch, duplicate ─────────────────────────────────────────────────────
@@ -156,12 +167,14 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         expect(session).to_be_visible()
         expect(session.get_by_role("button", name=re.compile("spawn|band_pa_summary|turn", re.I))).not_to_have_count(
             0, timeout=60_000)  # its turn's entries (the tool call once its activity refetched the session)
-        # ui_attention (main's finding on the after-shots): with the inspector open, every node lies clear of it,
-        # inside the map, at a readable zoom, at 1440 and 1024 wide
-        for width, height in ((1440, 900), (1024, 768)):
+        # ui_attention (main's finding on the after-shots): with the inspector open, every node lies clear of it at a
+        # readable zoom, the selected one inside the map, at 1440 and 1024 wide; at 1024 the panel stands in the
+        # dock's place, the map keeps its width and the whole tree fits; at 1440 the map's pane beside the panel is
+        # narrower than three agents side by side (the rest a pan away)
+        for width, height, whole in ((1440, 900, False), (1024, 768, True)):
             page.set_viewport_size({"width": width, "height": height})
             page.wait_for_timeout(1_000)  # the map refits on a resize
-            _clear_of_the_panel(page, session, width)
+            _clear_of_the_panel(page, session, width, whole=whole)
         page.set_viewport_size({"width": 1280, "height": 720})  # Playwright's default, the rest of the test's
 
         # E2-3: a steer reaches the unit's next model call, recorded with its source.
@@ -205,6 +218,76 @@ def test_a_run_is_watched_steered_and_answered_from_the_run_view(tmp_path, monke
         conversation.get_by_role("button", name="Send").click()
         expect(_run_link(page, "finished")).to_be_visible(timeout=120_000)
 
+
+
+def test_the_run_map_reads_top_to_bottom_and_an_agents_details_name_its_harness(tmp_path, monkeypatch, browser):
+    """Module ui_harness (``tmp_plan_module_ui_harness.md``) on the ``ui_watch`` run: the spawned ``ui_worker`` sits
+    below the root that spawned it, as on the new-run map; with its panel open every node stays clear of it; its
+    Details "Model" row ends with the harness its spawn line named (the scenario's units run on ``auto_research``),
+    and no row is named "Runtime"."""
+    from tests.ui_e2e import site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_watch")
+    run_id = crew.launch(QUESTION)
+    with site(crew) as ui:
+        page = ui.open(browser, f"/runs/{run_id}")
+        expect(_node(page, "ui_worker")).to_be_visible(timeout=60_000)
+        expect(_edge(page, "reviewer", "ui_worker")).to_have_count(1)
+        page.wait_for_timeout(1_000)  # the map refits once the new node is placed
+        root, child = _node(page, "reviewer").bounding_box(), _node(page, "ui_worker").bounding_box()
+        assert root and child and child["y"] >= root["y"] + root["height"], (root, child)
+
+        _node(page, "ui_worker").click()
+        session = page.get_by_role("region", name="Session ui_worker")
+        expect(session).to_be_visible()
+        page.wait_for_timeout(1_000)  # the map refits as the panel opens and the sidebar folds
+        _clear_of_the_panel(page, session, 1280, whole=False)
+        session.get_by_role("tab", name="Details").click()
+        model = session.locator("dt", has_text=re.compile(r"^Model$")).locator("xpath=following-sibling::dd[1]")
+        expect(model).to_have_text(re.compile(r"\S · auto_research$"), timeout=60_000)
+        expect(session.locator("dt", has_text=re.compile(r"^Runtime$"))).to_have_count(0)
+
+
+def test_a_steer_stays_in_the_agents_activity_after_switching_panels_and_reloading(tmp_path, monkeypatch, browser):
+    """Module ui_harness row H5 (the user's report of 2026-12-17: a steer looked dropped once they switched panels)
+    on the ``ui_watch`` run: a steer sent from ``ui_worker``'s panel is listed in its Activity with its state; after
+    opening the root's panel and coming back, and after reloading the page, it is still listed. Its state is queued
+    or delivered by then (the worker's held call reads it at the run's pace, so which one is the run's); the queued
+    state across a switch is pinned deterministically in ``ui/web/src/run/Steers.test.tsx``."""
+    from tests.ui_e2e import site, team
+
+    expect = _expect()
+    crew = team(tmp_path, monkeypatch, "ui_watch")
+    run_id = crew.launch(QUESTION)
+    with site(crew) as ui:
+        page = ui.open(browser, f"/runs/{run_id}")
+        expect(_node(page, "ui_worker")).to_be_visible(timeout=60_000)
+        _node(page, "ui_worker").click()
+        session = page.get_by_role("region", name="Session ui_worker")
+        steer = "Use the 2-8 keV band for every ratio."
+        session.get_by_role("textbox", name="Steer ui_worker").fill(steer)
+        session.get_by_role("button", name="Steer ui_worker").click()
+        crew.wait_for(run_id, "inbox.put", text=steer)
+        state = re.compile(r"Queued: delivered at the agent's next step|Delivered")
+        expect(session.get_by_role("tabpanel").get_by_text(steer, exact=True)).to_be_visible(timeout=60_000)
+
+        def its_item(session):
+            """The steer's own list item in the region "Steers you sent" (other text in the panel is not it)."""
+            return session.get_by_role("region", name="Steers you sent").get_by_role("listitem").filter(has_text=steer)
+
+        _node(page, "reviewer").click()
+        expect(page.get_by_role("region", name="Session reviewer")).to_be_visible()
+        expect(page.get_by_text(steer, exact=True)).to_have_count(0)
+        _node(page, "ui_worker").click()
+        session = page.get_by_role("region", name="Session ui_worker")
+        expect(its_item(session)).to_have_count(1, timeout=60_000)
+        expect(its_item(session)).to_contain_text(state)
+
+        page.reload()
+        session = page.get_by_role("region", name="Session ui_worker")
+        expect(its_item(session)).to_have_count(1, timeout=60_000)
+        expect(its_item(session)).to_contain_text(state)
 
 # ── stop, resume ────────────────────────────────────────────────────────────────────────────
 

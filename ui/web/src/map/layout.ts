@@ -1,4 +1,4 @@
-// Auto-layout (row F): @dagrejs/dagre, top to bottom or left to right, deterministic; no stored positions.
+// Auto-layout (row F): @dagrejs/dagre, top to bottom, deterministic; no stored positions.
 import { Graph, layout } from '@dagrejs/dagre'
 import type { MapEdge, MapNode } from './types'
 
@@ -10,18 +10,13 @@ export const NODE_SIZE = { width: 220, height: 92 } as const
 export const RUN_NODE_SIZE = { width: 196, height: 60 } as const
 export const GHOST_SIZE = { width: 220, height: 52 } as const
 
-/** `TB`: children below their parents (the new-run map); `LR`: right of them (the run's instance tree). */
-export type Direction = 'TB' | 'LR'
-
-/** Top-left positions: children below (TB) or right of (LR) their parents, siblings beside each other in the
- *  order given. The same input
- *  gives the same output (dagre is deterministic given the insertion order). An edge naming an unknown node is
- *  left out, so a unit whose parent has not arrived yet is drawn as a root until it does. */
-export function layoutGraph(nodes: MapNode[], edges: MapEdge[], direction: Direction = 'TB'): Placed[] {
+/** Top-left positions: children below their parents (the new-run map and the run's map alike), siblings beside
+ *  each other in the order given. The same input gives the same output (dagre is deterministic given the insertion
+ *  order). An edge naming an unknown node is left out, so a unit whose parent has not arrived yet is drawn as a
+ *  root until it does. */
+export function layoutGraph(nodes: MapNode[], edges: MapEdge[]): Placed[] {
   const g = new Graph({ multigraph: false })
-  g.setGraph(direction === 'TB'
-    ? { rankdir: 'TB', nodesep: 28, ranksep: 56, marginx: 16, marginy: 16 }
-    : { rankdir: 'LR', nodesep: 14, ranksep: 52, marginx: 16, marginy: 16 })
+  g.setGraph({ rankdir: 'TB', nodesep: 28, ranksep: 56, marginx: 16, marginy: 16 })
   g.setDefaultEdgeLabel(() => ({}))
   for (const n of nodes) g.setNode(n.id, { ...(n.ghost ? GHOST_SIZE : n.status ? RUN_NODE_SIZE : NODE_SIZE) })
   for (const e of edges) if (g.hasNode(e.from) && g.hasNode(e.to) && e.from !== e.to) g.setEdge(e.from, e.to)

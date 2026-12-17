@@ -152,7 +152,7 @@ appends, and marks each conversation-bearing event with a `data["history"]` part
 
 **Unit instance identity** (CLAUDE.md §9.7, ruling 2026-11-18; Phase 3 step 1 C3). Every unit
 instance opens on the ledger with one `unit.spawn` line (team `run`, level 3, actor = the instance's
-name; data `{instance, definition, parent, call}`) and closes with one `unit.end` line (level 3,
+name; data `{instance, definition, parent, call}` plus `model` and `runtime` when given) and closes with one `unit.end` line (level 3,
 data `{instance, reason}`). Between them every event whose `actor` is that name carries
 `MonitorEvent.unit` = `UnitIdentity(instance, definition, parent, call)`. A starting unit is depth
 0: instance = its name (`agent_key`), no call; a starting seat under a parent in the topology names
@@ -220,8 +220,9 @@ JSONL line is unchanged. A coder's `coder.tool_use` line carries `id` (the vendo
 - `metrics.recorded_metrics(path) -> dict | None`: the last `run.metrics` payload on a ledger.
 - `metrics.render_metrics(metrics) -> str`: the plain-text block (`/status`, the CLI).
 - `python -m auto_research.monitor metrics <ledger> [--receipts DIR] [--json]` (`__main__.py`).
-- `await RunMonitor.open_instance(name, *, definition, parent=None, call=None, model=None) -> UnitIdentity`
-  (`model`: a spawned unit's model as its seat file names it, recorded on `unit.spawn` when given, row 6a M)
+- `await RunMonitor.open_instance(name, *, definition, parent=None, call=None, model=None, runtime=None) -> UnitIdentity`
+  (`model`: a spawned unit's model as its seat file names it, recorded on `unit.spawn` when given, row 6a M;
+  `runtime`: the agent harness it runs on, `units.runtime.runtime_name`, recorded likewise, row H1)
   (`unit.spawn`; opening a name already open records nothing, nor a name holding a `unit.stop` line, written
   here or read back from the ledger: a stopped instance is never opened again, main's ruling Q4, row S5) and `await
   RunMonitor.close_instances(*, reason) -> list[str]` (`unit.end` for each open instance, once).
@@ -332,3 +333,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-16 — Rows R1, R2 (module ui_launch_nav): `unit.turn.start` carries `runtime` (the unit's model member's runtime); a coder's `cost.call` (role `coder`, booked under its holder's `instance`) carries `group` and `link`, the link's `coder.session_start` values; both additive, no `LEDGER_FORMAT` bump.
 - 2026-12-17 — Row R3 (module ui_launch_nav): a `coder.tool_use` line carries `id` (the vendor's call id) and a `coder.tool_result` line
   `tool_use_id`; additive, no `LEDGER_FORMAT` bump. `summary` counts `*.tool_result` lines and reads neither field.
+- 2026-12-17 — Row H1 (module ui_harness): `RunMonitor.open_instance(runtime=)` adds `runtime` to `unit.spawn` (the unit's agent harness, `runtime_name`), so a resumed unit, which writes no `unit.turn.start`, still names it; additive, no `LEDGER_FORMAT` bump.

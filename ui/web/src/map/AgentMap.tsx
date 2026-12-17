@@ -16,7 +16,7 @@ import { StatusDot, statusVar, statusWords } from '@/common/StatusDot'
 import { durationSince, useNow } from '@/common/relativeTime'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { layoutGraph, type Direction, type Placed } from './layout'
+import { layoutGraph, type Placed } from './layout'
 import type { MapEdge, MapNode } from './types'
 
 export interface AgentMapProps {
@@ -28,8 +28,6 @@ export interface AgentMapProps {
   onSelect(id: string | null): void
   /** Accessible name of the map region, e.g. "Team map". */
   label: string
-  /** `TB` (default): children below parents, the new-run map; `LR`: children to the right, the run's tree. */
-  direction?: Direction
   /** Whether the statuses are live (a running run): a working node pulses only then. Default true. */
   live?: boolean
   /** Drawn inside React Flow, over the map: a `Panel`. */
@@ -44,7 +42,6 @@ interface StatusNodeData extends Record<string, unknown> {
   /** For a ghost: the label of the seat that may spawn it. */
   spawnedBy?: string
   selected: boolean
-  direction: Direction
   live: boolean
   onSelect(id: string | null): void
 }
@@ -63,12 +60,12 @@ export const DEFINITION_ICON: Record<string, LucideIcon> = { reviewer: Scale, li
 
 const handle = '!size-1.5 !min-w-0 !min-h-0 !border-0 !bg-transparent'
 
-function Handles({ direction, target = true, source = true }: { direction: Direction; target?: boolean; source?: boolean }) {
-  const [inn, out] = direction === 'LR' ? [Position.Left, Position.Right] : [Position.Top, Position.Bottom]
+/** An edge enters a node at its top and leaves at its bottom: every map reads top to bottom. */
+function Handles({ target = true, source = true }: { target?: boolean; source?: boolean }) {
   return (
     <>
-      {target && <Handle type="target" position={inn} isConnectable={false} className={handle} />}
-      {source && <Handle type="source" position={out} isConnectable={false} className={handle} />}
+      {target && <Handle type="target" position={Position.Top} isConnectable={false} className={handle} />}
+      {source && <Handle type="source" position={Position.Bottom} isConnectable={false} className={handle} />}
     </>
   )
 }
@@ -77,7 +74,7 @@ function Handles({ direction, target = true, source = true }: { direction: Direc
 type CardProps = HTMLAttributes<HTMLDivElement> & { 'data-status'?: string }
 
 export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<StatusNodeData>>) {
-  const { node, spawnedBy, selected, direction, live, onSelect } = data
+  const { node, spawnedBy, selected, live, onSelect } = data
   if (node.ghost) {
     return (
       <div
@@ -85,7 +82,7 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
         aria-label={`${spawnedBy ?? '?'} may spawn ${node.label}`}
         className="h-full w-full rounded-xl border border-dashed border-muted-foreground/45 bg-canvas/70 px-3 py-2"
       >
-        <Handles direction={direction} source={false} />
+        <Handles source={false} />
         <p className="text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">may spawn</p>
         <div className="mt-1 flex flex-wrap gap-1">
           {node.label.split(/,\s*/).map((name) => (
@@ -123,10 +120,10 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
     selected && 'ring-2 ring-ring ring-offset-2 ring-offset-canvas focus-visible:ring-2 focus-visible:ring-ring',
     node.problems ? 'border-destructive/60' : undefined,
   )
-  if (status) return <RunCard node={node} status={status} Icon={Icon} live={live} direction={direction} frame={frame} card={card} />
+  if (status) return <RunCard node={node} status={status} Icon={Icon} live={live} frame={frame} card={card} />
   return (
     <div {...card} className={frame}>
-      <Handles direction={direction} />
+      <Handles />
       <div className="py-2.5 pr-3 pl-3">
         <div className="flex items-center gap-2">
           {Icon && <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"><Icon className="size-3.5" /></span>}
@@ -151,12 +148,11 @@ export const StatusNode = memo(function StatusNode({ data }: NodeProps<Node<Stat
 /** A run's unit (module ui_attention row C): icon, name and cost; the status's dot and word with its time in state
  *  ("· 4m", none once stopped); "needs you" in the waiting colour while its question or report waits. Its
  *  definition and model, and whether it talks with you, show in a tooltip on hover and keyboard focus. */
-function RunCard({ node, status, Icon, live, direction, frame, card }: {
+function RunCard({ node, status, Icon, live, frame, card }: {
   node: MapNode
   status: NonNullable<MapNode['status']>
   Icon: LucideIcon | null
   live: boolean
-  direction: Direction
   frame: string
   card: CardProps
 }) {
@@ -185,7 +181,7 @@ function RunCard({ node, status, Icon, live, direction, frame, card }: {
           className={cn(frame, 'overflow-hidden', node.attention && 'shadow-[0_0_0_3px_var(--status-waiting-bg)]')}
           style={{ borderColor: `color-mix(in oklch, ${statusVar(status)} ${status === 'not_started' ? 45 : 70}%, transparent)` }}
         >
-          <Handles direction={direction} />
+          <Handles />
           <div className="absolute inset-y-0 left-0 w-1" style={{ background: statusVar(status) }} />
           <div className="flex h-full flex-col justify-center gap-1 py-2 pr-2.5 pl-3.5">
             <div className="flex items-center gap-1.5">
@@ -225,9 +221,8 @@ const nodeTypes = { status: StatusNode }
 /** Fits the view when nodes come or go (a unit spawned, a seat added), the pane resizes (a window resize, a panel
  *  opening beside the map, its handle dragged) or a panel opens or closes (`beside`); with a panel open, also when the
  *  selection moves (its node is kept in view). A status change keeps the view. */
-function FitOnChange({ ids, direction, beside, bounds, focus }: {
+function FitOnChange({ ids, beside, bounds, focus }: {
   ids: string
-  direction: Direction
   beside: boolean
   bounds: Box
   focus: Box | null
@@ -239,21 +234,18 @@ function FitOnChange({ ids, direction, beside, bounds, focus }: {
   const key = JSON.stringify(bounds)
   useEffect(() => {
     if (width <= 0 || height <= 0 || bounds.width <= 0) return
-    const view = panelView({ pane: { width, height }, beside, margin: FIT_MARGIN[direction], graph: bounds, focus })
+    const view = panelView({ pane: { width, height }, beside, margin: FIT_MARGIN, graph: bounds, focus })
     const frame = requestAnimationFrame(() => void flow.setViewport(view, { duration: 0 }))
     return () => cancelAnimationFrame(frame)
     // `key` and `target` stand for `bounds` and `focus` by value
-  }, [ids, width, height, flow, beside, direction, key, target])
+  }, [ids, width, height, flow, beside, key, target])
   return null
 }
 
-/** The margin a fitted map keeps around its graph (the mockup's 40px / 32px, widened where the overlays sit: the
- *  design's legend and overseer note on top; the run's overseer chip and banner on top, its legend at the bottom),
- *  in pixels. */
-const FIT_MARGIN: Record<Direction, { top: number; bottom: number; x: number }> = {
-  TB: { top: 72, bottom: 40, x: 40 },
-  LR: { top: 60, bottom: 52, x: 32 },
-}
+/** The margin a fitted map keeps around its graph (the mockup's 40px, widened where the overlays sit: the design's
+ *  legend and overseer note on top; the run's overseer chip and banner on top, its legend at the bottom), in
+ *  pixels. */
+const FIT_MARGIN = { top: 72, bottom: 40, x: 40 } as const
 
 /** The zoom below which a card's words do not read (main's finding, 2026-12-08: 0.7 was too small). */
 export const READABLE_ZOOM = 0.8
@@ -267,7 +259,7 @@ export interface Box { x: number; y: number; width: number; height: number }
  *  within `margin`; `beside`: a panel stands in the next pane:
  *  - the whole graph centred in the pane, at most zoom 1, when it reads there (zoom ≥ READABLE_ZOOM; with no
  *    panel beside, the whole graph at any zoom from MIN_ZOOM);
- *  - else at READABLE_ZOOM with `focus` (the selected node; none: the graph's left edge, the root) in the room, and
+ *  - else at READABLE_ZOOM with `focus` (the selected node; none: the graph's top left corner) in the room, and
  *    no empty band where the graph could be. */
 export function panelView({ pane, beside, margin, graph, focus = null }: {
   pane: { width: number; height: number }
@@ -313,8 +305,8 @@ function extent(placed: Placed[]): Box {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
 }
 
-export function AgentMap({ nodes, edges, selected = null, onSelect, label, direction = 'TB', live = true, children, beside = false }: AgentMapProps) {
-  const placed = useMemo(() => layoutGraph(nodes, edges, direction), [nodes, edges, direction])
+export function AgentMap({ nodes, edges, selected = null, onSelect, label, live = true, children, beside = false }: AgentMapProps) {
+  const placed = useMemo(() => layoutGraph(nodes, edges), [nodes, edges])
   const graph = useMemo(() => extent(placed), [placed])
   const focus = useMemo(() => {
     const at = selected === null ? -1 : nodes.findIndex((n) => n.id === selected)
@@ -334,9 +326,9 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
       connectable: false,
       // React Flow turns pointer events off on a node it neither selects nor drags; StatusNode handles its clicks
       style: node.ghost ? undefined : { pointerEvents: 'all' as const },
-      data: { node, spawnedBy: spawner.get(node.id), selected: node.id === selected, direction, live, onSelect },
+      data: { node, spawnedBy: spawner.get(node.id), selected: node.id === selected, live, onSelect },
     }))
-  }, [nodes, edges, placed, selected, onSelect, direction, live])
+  }, [nodes, edges, placed, selected, onSelect, live])
   const flowEdges = useMemo<Edge[]>(() => {
     const ids = new Set(nodes.map((n) => n.id))
     const stroke = 'var(--muted-foreground)'
@@ -368,7 +360,7 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
         edgesFocusable={false}
         elementsSelectable={false}
         fitView
-        fitViewOptions={{ padding: { top: `${FIT_MARGIN[direction].top}px`, bottom: `${FIT_MARGIN[direction].bottom}px`, left: `${FIT_MARGIN[direction].x}px`, right: `${FIT_MARGIN[direction].x}px` }, maxZoom: 1 }}
+        fitViewOptions={{ padding: { top: `${FIT_MARGIN.top}px`, bottom: `${FIT_MARGIN.bottom}px`, left: `${FIT_MARGIN.x}px`, right: `${FIT_MARGIN.x}px` }, maxZoom: 1 }}
         onPaneClick={() => { if (selected !== null) onSelect(null) }}
         minZoom={MIN_ZOOM}
         maxZoom={1.6}
@@ -376,7 +368,7 @@ export function AgentMap({ nodes, edges, selected = null, onSelect, label, direc
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} color="var(--canvas-dot)" />
         <Controls showInteractive={false} position="bottom-right" />
-        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} direction={direction} beside={beside} bounds={graph} focus={focus} />
+        <FitOnChange ids={nodes.map((n) => n.id).join('\n')} beside={beside} bounds={graph} focus={focus} />
         {children}
       </ReactFlow>
     </section>

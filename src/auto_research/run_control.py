@@ -510,6 +510,12 @@ class RunControl:
                 self._known.discard(entry.msg_id or "")
         return entries
 
+    def clear_inboxes(self, *, reason: str) -> int:
+        """Clear every inbox still pending, each recorded ``inbox.cleared`` with ``reason``
+        (:meth:`clear_inbox`): a finished run's end, which no resume follows (``graph.runtime.end_units``).
+        Returns how many entries were cleared."""
+        return sum(len(self.clear_inbox(key, reason=reason)) for key in list(self._steer))
+
     def restore_inbox(self, state: "InboxState") -> int:
         """Put a resumed run's pending inboxes back (:func:`inbox_state`), unrecorded (they are on
         the ledger), and learn every id the run recorded, so a re-issued put is dropped. Called once,
