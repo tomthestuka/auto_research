@@ -145,6 +145,13 @@ class LinkSubmission(_Model):
     review: ReviewVerdict | None = Field(description="None until the co-lead judged it (never, for a gate "
                                                      "rejection).")
     issues: list[str] = Field(description="A rejected review's issues.")
+    unjudged: str | None = Field(default=None, description=(
+        "Why a submission still waiting for a verdict (its gate's, or the co-lead's after a gate that passed) "
+        "will never get one, from the ledger: the `reason` of the `analyst.tool.link_record` line that ended "
+        "the link uncommitted (`the link ended (status <s>), no reason recorded` when it has none), `stopped by "
+        "<by>` from `pipeline.chain.stopped`, or `the review ended without a verdict` once the next submission "
+        "starts. None for a decided "
+        "submission (a gate rejection, a co-lead verdict) and for one that may still be judged."))
 
 
 class LinkUpdate(_Model):
@@ -199,6 +206,19 @@ class LinkEntry(_Model):
                                                          "(`coder.tool_result`, or the call's own output).")
     is_error: bool | None = Field(default=None, description="A `tool` entry: whether its result is an error, "
                                                             "when recorded.")
+
+
+class LinkBrief(_Model):
+    """A coding link's brief as its holder filed it (`GET /api/runs/{id}/links/{link}/brief`): the item at
+    `index` of the `links` of the holder's `author_chain` call `call`, read from that call's `tool_call` row on
+    the ledger, so a compaction of the holder's session does not hide it."""
+
+    link: str = Field(description="The link's id, `<group>#<brief_id>`.")
+    call: str | None = Field(description="The `author_chain` call that filed the brief (`LinkUpdate.call`); None "
+                                         "when no filing names the link's group.")
+    index: int | None = Field(description="The brief's index in that call's `links` (`LinkUpdate.brief_index`).")
+    brief: dict[str, Any] | None = Field(description="That item of the call's `links`, as the holder wrote it; "
+                                                     "None when no call row of the holder holds it.")
 
 
 class LinkActivity(_Model):

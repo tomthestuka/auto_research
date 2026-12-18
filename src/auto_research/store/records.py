@@ -360,7 +360,7 @@ class StoreRecords:
 
         from auto_research.store import catalog
 
-        with catalog.connect(self._dsn(store), autocommit=True, options="-c statement_timeout=10000") as conn:
+        with catalog.connect(self._dsn(store), autocommit=True, options=catalog.statement_options()) as conn:
             try:
                 row = conn.execute(
                     "SELECT r.version_id, e.detail->>'reason', e.at, nullif(e.detail->'by', 'null'::jsonb)"
@@ -445,7 +445,7 @@ class StoreRecords:
         found: dict[str, int] = {}
         for name in sorted({area.store for area in self.writable}):  # where the unit's login can claim
             try:
-                with catalog.connect(self._dsn(name), autocommit=True, options="-c statement_timeout=10000") as conn:
+                with catalog.connect(self._dsn(name), autocommit=True, options=catalog.statement_options()) as conn:
                     try:
                         found[name] = conn.execute("SELECT coalesce(max(id), 0) FROM catalog.event").fetchone()[0]
                     except psycopg.OperationalError as exc:
@@ -533,7 +533,7 @@ class StoreRecords:
 
         login = self.producer.principal  # the login that runs the fail: its claims only
         with catalog.connect(self.producer.dsn(), autocommit=True,
-                             options="-c statement_timeout=10000") as conn:
+                             options=catalog.statement_options()) as conn:
             try:
                 held = [row[0] for row in conn.execute(
                     "SELECT recipe_hash FROM catalog.product WHERE state = 'claimed' AND owner = %s "

@@ -265,6 +265,23 @@ def test_a_socket_dir_others_can_enter_is_refused(make_store):
         launch.start(store)
 
 
+def test_store_start_refuses_a_socket_dir_others_can_enter_naming_it_without_a_traceback(make_store, capsys):
+    """Installer audit (2026-12-17): ``python -m auto_research.store start`` over a socket folder others can enter
+    printed a raw traceback. The command exits non-zero with one message naming the folder, the mode found and the
+    mode needed (``SystemExit`` with that text: Python prints it and exits 1), and starts no server."""
+    from auto_research.store.__main__ import main
+
+    store = make_store()
+    store.socket_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.socket_dir.chmod(0o755)
+    with pytest.raises(SystemExit) as refused:
+        main(["start"])
+    message = str(refused.value.code)
+    assert refused.value.code not in (0, None) and str(store.socket_dir) in message, message
+    assert "0o755" in message and "0700" in message, message
+    assert launch.status(store) is None
+
+
 def test_a_missing_root_is_refused(make_store, tmp_path):
     store = make_store(root=str(tmp_path / "absent"))
     with pytest.raises(RuntimeError, match="root .*absent is not a folder"):

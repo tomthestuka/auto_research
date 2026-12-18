@@ -1,9 +1,10 @@
-// Module ui_launch_nav row K3, beyond LaunchNav.test.tsx: what the link panel reads from the holder's session
-// (the author_chain brief), its Review tab, the map's link card and the activity refetch on a `link` update.
+// Module ui_launch_nav row K3, beyond LaunchNav.test.tsx: the link panel's Brief tab (the author_chain brief, read by
+// the server's brief route from the holder's call row on the ledger; small_defects row 1), its Review tab, the map's
+// link card and the activity refetch on a `link` update.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { openRun, teamMap, unitNode } from '@/test/openRun'
-import { server } from '@/test/server'
+import { requestsTo, server } from '@/test/server'
 import * as f from '@/test/fixtures'
 
 const LINK_ID = 'analyst_lead/c1#spec1'
@@ -15,64 +16,53 @@ const LINK = { id: LINK_ID, holder: 'analyst_lead', number: 1, tool: 'band_total
     { n: 2, gate: 'passed', failing: [], review: 'rejected', issues: ['The band edges are not checked.'] },
   ] }
 const COLEAD = { ...f.unitById('analyst_lead_l1_colead'), link: LINK_ID }
-const holderSession = (instance: string) => ({
-  ...f.session, instance, turns: [{ id: 't1', event: 'turn', entries: [
-    { kind: 'tool_call', segments: [], name: 'author_chain', call_id: 'c1', is_error: false, brief: null, title: null,
-      arguments: { links: [
-        { proposed_tool_name: 'other_tool', science_context: 'Not this one.', expected_behavior: 'Nothing.' },
-        { proposed_tool_name: 'band_totals', science_context: 'Counts per band.', expected_behavior: 'Sum the counts in each energy band.' },
-      ] } },
-  ] }],
-})
+const BRIEFS = [
+  { proposed_tool_name: 'band_totals', science_context: 'Counts per band.', expected_behavior: 'Sum the counts in each energy band.' },
+  { proposed_tool_name: 'band_totals', science_context: 'The second call.', expected_behavior: 'Later.' },
+]
+/** The brief route answering `brief` for the link (the server reads it from the holder's call row on the ledger). */
+const briefRoute = (runId: string, answer: () => Record<string, unknown>) => http.get(`*/api/runs/${runId}/links/:link/brief`, () => HttpResponse.json(answer()))
 const linkRoute = (runId: string) => http.get(`*/api/runs/${runId}/links/:link/activity`, () => HttpResponse.json({ link: LINK_ID, entries: [] }))
 
 describe('row K3 — the link panel and its node', () => {
-  test('K3 the Brief tab shows the holder\'s author_chain item for this link, from its own session', async () => {
-    server.use(http.get('*/api/runs/r-live/units/analyst_lead/session', () => HttpResponse.json(holderSession('analyst_lead'))), linkRoute('r-live'))
+  test('K3 the Brief tab shows the brief the server reads from the holder\'s author_chain call row', async () => {
+    server.use(briefRoute('r-live', () => ({ link: LINK_ID, call: 'c1', index: 1, brief: BRIEFS[0] })), linkRoute('r-live'))
     const { conn } = await openRun('/runs/r-live?link=' + encodeURIComponent(LINK_ID))
     conn.send('link', 300, LINK)
     const panel = await screen.findByRole('region', { name: 'Link 1 band_totals' })
     expect(await within(panel).findByText('Sum the counts in each energy band.')).toBeInTheDocument()
-    expect(within(panel).queryByText('Not this one.')).not.toBeInTheDocument()
+    expect(requestsTo('GET', '/api/runs/r-live/links/' + encodeURIComponent(LINK_ID) + '/brief')).toHaveLength(1)
   })
 
-  test('the Brief tab reads the item at the link\'s brief_index of the call that filed it, not the first call naming its tool', async () => {
-    const twoCalls = { ...holderSession('analyst_lead'), turns: [{ id: 't1', event: 'turn', entries: [
-      { kind: 'tool_call', segments: [], name: 'author_chain', call_id: 'c1', is_error: false, brief: null, title: null,
-        arguments: { links: [
-          { proposed_tool_name: 'band_totals', science_context: 'The first call\'s earlier brief.', expected_behavior: 'Earlier.' },
-          { proposed_tool_name: 'band_totals', science_context: 'Counts per band.', expected_behavior: 'Sum the counts in each energy band.' },
-        ] } },
-      { kind: 'tool_call', segments: [], name: 'author_chain', call_id: 'c2', is_error: false, brief: null, title: null,
-        arguments: { links: [{ proposed_tool_name: 'band_totals', science_context: 'The second call.', expected_behavior: 'Later.' }] } },
-    ] }] }
-    server.use(http.get('*/api/runs/r-live/units/analyst_lead/session', () => HttpResponse.json(twoCalls)), linkRoute('r-live'))
+  test('the Brief tab reads the brief again when the link names another filing call, never otherwise', async () => {
+    let filed = { link: LINK_ID, call: 'c1', index: 1, brief: BRIEFS[0] }
+    server.use(briefRoute('r-live', () => filed), linkRoute('r-live'))
     const { conn } = await openRun('/runs/r-live?link=' + encodeURIComponent(LINK_ID))
     conn.send('link', 300, LINK)
     const panel = await screen.findByRole('region', { name: 'Link 1 band_totals' })
     expect(await within(panel).findByText('Sum the counts in each energy band.')).toBeInTheDocument()
-    expect(within(panel).queryByText('Earlier.')).not.toBeInTheDocument()
-    expect(within(panel).queryByText('Later.')).not.toBeInTheDocument()
-    conn.send('link', 301, { ...LINK, call: 'c2', brief_index: 0 })
+    filed = { link: LINK_ID, call: 'c2', index: 0, brief: BRIEFS[1] }
+    conn.send('link', 301, { ...LINK, status: 'checking' })
+    conn.send('link', 302, { ...LINK, call: 'c2', brief_index: 0 })
     expect(await within(panel).findByText('Later.')).toBeInTheDocument()
+    expect(requestsTo('GET', '/api/runs/r-live/links/' + encodeURIComponent(LINK_ID) + '/brief')).toHaveLength(2)
   })
 
-  test('the Brief tab of a link no filing names says so, though a call briefs a tool of its name', async () => {
-    server.use(http.get('*/api/runs/r-live/units/analyst_lead/session', () => HttpResponse.json(holderSession('analyst_lead'))), linkRoute('r-live'))
+  test('the Brief tab of a link no filing names says no author_chain call names it, and shows the link line', async () => {
+    server.use(briefRoute('r-live', () => ({ link: LINK_ID, call: null, index: null, brief: null })), linkRoute('r-live'))
     const { conn } = await openRun('/runs/r-live?link=' + encodeURIComponent(LINK_ID))
     conn.send('link', 300, { ...LINK, call: null, brief_index: null })
     const panel = await screen.findByRole('region', { name: 'Link 1 band_totals' })
-    expect(await within(panel).findByText(/author_chain call for this link is not in its session/)).toBeInTheDocument()
-    expect(within(panel).queryByText('Sum the counts in each energy band.')).not.toBeInTheDocument()
+    expect(await within(panel).findByText('No author_chain call of analyst_lead names this link.')).toBeInTheDocument()
+    expect(within(panel).getByText('deepseek-flash')).toBeInTheDocument()
   })
 
-  test('K3 a holder session with no author_chain call for the link says so and shows the link line', async () => {
-    server.use(linkRoute('r-live'))
+  test('the Brief tab names a brief the server could not read', async () => {
+    server.use(http.get('*/api/runs/r-live/links/:link/brief', () => HttpResponse.json({ reason: 'no link' }, { status: 404 })), linkRoute('r-live'))
     const { conn } = await openRun('/runs/r-live?link=' + encodeURIComponent(LINK_ID))
     conn.send('link', 300, LINK)
     const panel = await screen.findByRole('region', { name: 'Link 1 band_totals' })
-    expect(await within(panel).findByText(/author_chain call for this link is not in its session/)).toBeInTheDocument()
-    expect(within(panel).getByText('deepseek-flash')).toBeInTheDocument()
+    expect(await within(panel).findByText(/The brief could not be read/)).toBeInTheDocument()
   })
 
   test('K3 the Review tab lists each verdict with its issues, and its button opens the co-lead\'s session', async () => {

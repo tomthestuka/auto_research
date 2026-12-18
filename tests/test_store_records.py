@@ -1603,3 +1603,73 @@ def test_a_product_an_unfinished_runs_open_call_names_is_kept_with_its_recipe_an
         out = reviewer.call("retire_product", {"store": "db", "recipe": h[name], "reason": "frees space"})
         assert out.is_error and "run-busy" in out.text, (name, out.text)
     assert not reviewer.call("retire_product", {"store": "db", "recipe": h["answered"], "reason": "x"}).is_error
+
+
+# -- the catalog's statement timeout is a setting (module small_defects, row 3) --------------------------------
+
+#: The setting under test, set far below its default (10 s) so a test can tell the two apart by the elapsed time.
+_STATEMENT_S = 1
+#: The longest a statement held behind a lock may take to be cancelled under ``_STATEMENT_S``: the setting plus the
+#: connection's own time, well under the 10 s the code used before the setting.
+_STATEMENT_BOUND_S = 5
+
+
+def test_a_record_checks_statement_is_cancelled_within_the_statement_timeout_setting(world):
+    """``store_statement_timeout_s`` bounds a record check's statement (``StoreRecords.retired``): held behind a lock
+    another session takes on ``catalog.retired_object``, the server cancels it (psycopg's ``QueryCanceled``, the
+    connection intact) within the setting, not within a constant in the code."""
+    import psycopg
+
+    from tests.test_store_servers import ended_while_it_waits_on, set_settings
+
+    set_settings(store_statement_timeout_s=_STATEMENT_S)
+    started = time.monotonic()
+    with ended_while_it_waits_on(world.store, "catalog.retired_object", end=False):
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            world.records.retired("db", "data", "k/s50/x.txt")
+    assert time.monotonic() - started < _STATEMENT_BOUND_S
+
+
+@pytest.mark.parametrize("table", ["catalog.product", "catalog.event"], ids=["claims-released", "window-opened"])
+def test_a_calls_opening_catalog_reads_are_cancelled_within_the_statement_timeout_setting(world, table):
+    """A call's opening reads of the catalog (giving up the claims an ended call left, ``catalog.product``; the
+    window's last event id, ``catalog.event``) each run under ``store_statement_timeout_s``: held behind a lock on
+    the table they read, the call is refused (the server's cancel, an answer: the call's refusal, not a run
+    incident) within the setting and its tool does not run."""
+    from tests.test_store_servers import ended_while_it_waits_on, set_settings
+
+    set_settings(store_statement_timeout_s=_STATEMENT_S)
+    started = time.monotonic()
+    with ended_while_it_waits_on(world.store, table, end=False):
+        out, receipt = world.call(SCRIBBLE, {"key": "k/s51/x.txt"})
+    assert time.monotonic() - started < _STATEMENT_BOUND_S
+    assert out.is_error and "QueryCanceled" in out.text and receipt is None, out.text
+    assert world.sandbox.tool_calls == []
+
+
+def test_the_run_retirements_read_is_cancelled_within_the_statement_timeout_setting(world):
+    """The report's read of a run's retirements (``store.retire.retirements``, the admin login) runs under
+    ``store_statement_timeout_s``: held behind a lock on ``catalog.event``, cancelled within the setting."""
+    import psycopg
+
+    from auto_research.store.retire import retirements
+    from tests.test_store_servers import ended_while_it_waits_on, set_settings
+
+    set_settings(store_statement_timeout_s=_STATEMENT_S)
+    started = time.monotonic()
+    with ended_while_it_waits_on(world.store, "catalog.event", end=False):
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            retirements(RUN)
+    assert time.monotonic() - started < _STATEMENT_BOUND_S
+
+
+def test_the_statement_timeout_setting_is_read_with_the_runtimes_waits():
+    """Guard: ``store_statement_timeout_s`` is one of the runtime's waits (``env.runtime_timeouts``), its default the
+    10 s the code used before it became a setting, documented in the example configuration."""
+    from pathlib import Path
+
+    from auto_research import env
+
+    assert env.runtime_timeouts().store_statement_s == 10.0
+    example = (Path(__file__).parents[1] / "config" / "orchestration.yaml.example").read_text(encoding="utf-8")
+    assert "\nstore_statement_timeout_s: 10 " in example

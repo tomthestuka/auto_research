@@ -77,6 +77,14 @@ def _attempt(conninfo: str, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str
     return kwargs, target, timeouts.store_catalog_retry_s
 
 
+def statement_options() -> str:
+    """The libpq ``options`` of a catalog statement's bound: ``statement_timeout`` in milliseconds from
+    ``store_statement_timeout_s``, read at the call; a statement the server cancels is its answer."""
+    from auto_research.env import runtime_timeouts
+
+    return f"-c statement_timeout={round(runtime_timeouts().store_statement_s * 1000)}"
+
+
 def _classify(error: psycopg.OperationalError, target: str) -> _NoAnswer:
     """libpq's ping decides (PQping): ``NO_RESPONSE`` or ``REJECT`` (starting, stopping, recovering) did
     not answer; ``OK`` answered, so ``error`` is a refusal, raised; ``NO_ATTEMPT`` is our bug, raised.

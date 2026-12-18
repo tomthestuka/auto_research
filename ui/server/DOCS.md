@@ -190,7 +190,13 @@ and keys it reads are module constants.
   `gate.start` or `gate.result`: `gate` `passed`/`rejected` (its
   `failing` the `failing_checks`, else the first line of the reason), `review` `approved`/`rejected` (its `issues`)
   on the latest submission the gate passed; the pipeline writes nothing for a `submit_for_review` met by a closed
-  link, so a cap of one gives one submission. `cost_usd`: the sum of `cost.call` with role `coder` whose `group`
+  link, so a cap of one gives one submission. `unjudged` (small_defects row 1): why a submission that still waits
+  for a verdict (its gate's, or the co-lead's after a gate that passed) will never get one, set on the link's last
+  submission when the link ends: the `reason` of an uncommitted `analyst.tool.link_record` (else `the link ended
+  (status <status>), no reason recorded`), `stopped by <by>` from `pipeline.chain.stopped`; and `the review ended without a verdict` when a gate opens the next submission while the
+  last one passed with no review. A decided submission (a gate rejection, a co-lead verdict) never gets one; a
+  gate the stop cut runs again on the same submission (the stop does not charge it), which clears its reason, as
+  does a verdict that lands on it. `cost_usd`: the sum of `cost.call` with role `coder` whose `group`
   and `link` (the turn's own, above) match (row R2 of ui_launch_nav books them so; None while no booked call names the link). The snapshot
   sends links after the units, in the order they opened.
 - Stop (row S1 of ui_launch_nav, user report 7): one `stop` entity per run, `StopUpdate {state requested|stopping|
@@ -285,6 +291,14 @@ duplicate (409 `Duplicate`).
   still without a result; a result naming none, or a ledger written before the ids, takes the oldest use of the
   session still without an id and without a result; the Codex runtime's use holds its output, taken as the result). `seq` is the text's or the use's own line. Nothing is cut:
   an entry is as long as the ledger line. 404 for an absent run and for a link the run never opened.
+- `GET /api/runs/{run_id}/links/{link}/brief` -> `LinkBrief {link, call, index, brief}` (small_defects row 1;
+  `link` URL-encoded as for the activity): `call` and `index` as the fold computes them (`LinkUpdate.call`,
+  `brief_index`), `brief` the item at `index` of the `links` of the holder's `author_chain` call row
+  (`<role>.<phase>.tool_call`, `tool` `author_chain`, `tool_call_id` the call, `args` parsed from JSON) on the
+  ledger, so a compaction that replaced the call in the holder's session view does not hide it
+  (`fold.link_brief`; the route reads with `needles` for the link opens, the filings and `author_chain`). A link
+  no filing names, or whose call row is absent, answers `call`/`index`/`brief` as far as known, `brief` None. 404
+  for an absent run and for a link the run never opened.
 - `GET /api/runs/{run_id}/units/{instance}/session` -> `UnitSession` (no turns for an unknown instance); 404 for
   an absent run. It is `run_access.session`'s `SessionView`, each entry a `UnitSessionEntry` (its
   `SessionEntry` plus two fields, row SV): `brief`, on a `user` entry whose text is a task the runtime sent (its
@@ -379,9 +393,11 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   `routes._unit_session(run_id, instance)`, `_brief(entry)`, `_titles(run_id, instance)` (row SV).
 - `routes._launching(summary)`, `routes._item(summary)` (row L1).
 - `models.LinkUpdate` (`number`, `colead`, `call`, `brief_index`, `last_seq`, `runtime`), `LinkSubmission`, `LinkStatus`,
-  `LinkEntry`, `LinkActivity`; `fold.colead_of(holder, number)`, `fold.link_activity(rows, link, after)`, `LINK_OPEN`,
-  `LINK_REOPEN`, `LINK_CLOSED`, `CHAIN_STOPPED`, `FILING_EVENT`, `BRIEF_ID`, `CODER_LINES`, `LINK_ENDED`, `_segment`;
-  `fold._link_row`, `_filed_by`, `_submission`; `routes.activity`.
+  `LinkEntry`, `LinkActivity`, `LinkBrief`; `LinkSubmission.unjudged`; `fold.colead_of(holder, number)`,
+  `fold.link_activity(rows, link, after)`, `fold.link_brief(rows, link)`, `LINK_OPEN`, `LINK_REOPEN`, `LINK_CLOSED`,
+  `CHAIN_STOPPED`, `FILING_EVENT`, `AUTHOR_CHAIN`, `TOOL_CALL_SUFFIX`, `BRIEF_ID`, `CODER_LINES`, `LINK_ENDED`,
+  `UNREVIEWED`, `_segment`; `fold._link_row`, `_filed_by`, `_submission`, `_undecided`, `_unjudged`,
+  `_next_submission`; `routes.activity`, `routes.brief`.
 - `models.StopUpdate`, `StopStep`; `fold.HITL_NOTICE`, `STOP_ACTIVE`, `RunView._stop_row`.
 - `models.LaunchUpdate`, `LaunchCheck`, `LaunchState`, `CheckResult`; `fold.PREFLIGHT_PREFIX`, `PREFLIGHT_SUMMARY`,
   `LAUNCH_ENDED`; `fold._launch_row`, `_check`, `_count`.
@@ -497,3 +513,9 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   announcement among its steers with the same states. OpenAPI and `api.ts` regenerated.
 - 2026-12-17 — Module announce review F4: a refused announcement's `hitl.command.reply` stays in the thread as the
   run's notice (command `announce`), so the human's words never read as told to anyone unanswered.
+- 2026-12-17 — Module small_defects row 1 (step 7's run: a stop left "Submission 2 · not judged yet" forever, and a
+  compacted holder hid a link's brief): `LinkSubmission.unjudged` says why a submission will never be judged, from
+  the line that ended the link or the next submission's gate; `GET /api/runs/{id}/links/{link}/brief`
+  (`LinkBrief`, `fold.link_brief`) reads a link's brief from the holder's `author_chain` call row on the ledger.
+  OpenAPI and `api.ts` regenerated.
+- 2026-12-17 — Module small_defects review (main's ruling): `coder.start_failed` gives a submission no `unjudged` reason; a link record with no reason reads `the link ended (status <s>), no reason recorded`.

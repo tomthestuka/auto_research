@@ -461,8 +461,8 @@ member on `auto_research` reads no login and passes none.
   `capability_for(provider, model)`, `MissingModelCapability`, `check_member_capabilities()`
   (preflight: every `models.yaml` member's model has an entry; a config dir without the table, a
   duplicate key, an unknown provider or a malformed entry is refused naming it).
-- `models.media_probe.check_member_media()` (async, preflight `member_media`, the last check,
-  Z1e) — every distinct chat endpoint among the configured members (provider, model, `base_url`,
+- `models.media_probe.check_member_media()` (async, preflight `member_media`, the last check, marked
+  `not_run_after_failure = "not sent"`: not run once an earlier check failed, Z1e) — every distinct chat endpoint among the configured members (provider, model, `base_url`,
   `key_env`; a harness member such as the coder is skipped: it is never a `ModelHandle.call`) is
   sent one tiny PNG and one tiny PDF through the real `ModelHandle.call`, concurrently, each
   bounded by `PROBE_TIMEOUT_S` (180 s, retries included); the sanitiser shapes each request by the
@@ -886,3 +886,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-05 — Row AUTH review fixes: an unrelieved login refusal is account-wide (R6); a failed launch refresh warns beside a key, refuses alone (R7, `$CODEX_BIN` stand-in test); the coder blocks the login (R8); `retire_codex_copy`, `release_login`, `Credential.env` out of the repr (#8, #9, #17, #18).
 - 2026-12-05 — Row ON: `overseer` described as every run's seat (no switch), called at the first spawn.
 - 2026-12-08 — The live context-editing cell retired (the path is off by ruling B12); its mentions here and in `env.py` say so.
+- 2026-12-17 — Module small_defects, row 5: `check_member_media` carries the checklist's `not_run_after_failure = "not sent"` marker; a failed earlier check (installer audit: `required_env`) no longer lets its paid requests go out.

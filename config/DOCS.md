@@ -221,6 +221,10 @@ uninstalled configuration rather than silently falling back here.
   - `store_catalog_retry_s` (30) — how long a catalog connection is retried while Postgres does not answer
     or rejects connections (startup, shutdown, crash recovery: seconds); past it the store is unreachable,
     a run incident (ruling Q2).
+  - `store_statement_timeout_s` (10) — what bounds one catalog statement (libpq `statement_timeout`, read at
+    each use): a record check, a call's opening reads of the catalog and the report's retirements read. A
+    statement the server cancels (`QueryCanceled`, a row-lock wait included) is its answer, the call's
+    refusal, not a run incident.
   - `store_s3_attempts` (3) — every S3 request's attempts in all, botocore's standard mode default (the
     ingest keeps 1: a retried completion is answered without its version id). Once they are spent,
     botocore's transport errors read as the store not answering and a 5xx as the store failing (both an
@@ -615,3 +619,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
   the run's store; the store's placement check no longer reads `test_data` folders.
 - 2026-12-16 — Module colead_shell, row CS3: `tool_author_colead_refunds` and `tool_author_infra_refunds` (3 each) replace the constants `COLEAD_REFUNDS`, `INFRA_REFUNDS` in `agents/react.py`.
 - 2026-12-17 — Module stage_retry, row SR1: `tool_author_stage_retries` (`{retries: 2, wait_s: 10}`) replaces `tool_author_colead_refunds` and `tool_author_infra_refunds`; a passing failure is retried within its stage, never refunded.
+- 2026-12-17 — Module small_defects, row 3: `store_statement_timeout_s` (10) in `orchestration.yaml` (and `.example`), read by `env.runtime_timeouts` (`store_statement_s`), replaces the `statement_timeout=10000` written four times in `store/`.

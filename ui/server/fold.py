@@ -15,6 +15,7 @@ snapshot."""
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
@@ -25,6 +26,7 @@ from ui.server.models import (
     LaunchCheck,
     LaunchUpdate,
     LinkActivity,
+    LinkBrief,
     LinkEntry,
     LinkSubmission,
     LinkUpdate,
@@ -72,6 +74,11 @@ CODER_ROLE = "coder"
 #: link's ``group`` and ``brief_id`` (the session's tagging monitor), the session's also its ``link`` number.
 LINK_OPEN, LINK_REOPEN, LINK_CLOSED, CHAIN_STOPPED = ("pipeline.link.open", "pipeline.link.reopen",
                                                       "analyst.tool.link_record", "pipeline.chain.stopped")
+#: The tool whose call files a holder's coding links, ``{links: [brief, ...]}`` (``units.pipeline``).
+AUTHOR_CHAIN = "author_chain"
+#: A unit's model call of a tool, ``<role>.<phase>.tool_call`` with ``{tool, tool_call_id, args}`` (``args`` its
+#: arguments as a JSON string; ``harness.loop.TOOL_CALL_EVENT``).
+TOOL_CALL_SUFFIX = ".tool_call"
 #: The line a holder writes before each ``author_chain`` call runs, ``{call, first}``: the call's id and the number its
 #: first brief takes (``units.pipeline.FILING_EVENT``).
 FILING_EVENT = "pipeline.chain.filing"
@@ -81,6 +88,8 @@ BRIEF_ID = re.compile(r"spec(\d+)")
 _NOT_NAME = re.compile(r"[^A-Za-z0-9._-]")
 #: The coder's own lines of a link: each moves the link's ``last_seq``.
 CODER_LINES = frozenset({"coder.text", "coder.tool_use", "coder.tool_result"})
+#: Why a submission past the gate was never judged once the next one starts with no co-lead verdict for it.
+UNREVIEWED = "the review ended without a verdict"
 #: Link statuses no later line but a reopen changes (the link ended).
 LINK_ENDED = frozenset({"committed", "closed", "stopped", "failed"})
 
@@ -352,6 +361,7 @@ class RunView:
                        if link["group"] in groups and link["status"] not in LINK_ENDED]
             for key in stopped:
                 self._links[key]["status"] = "stopped"
+                _unjudged(self._links[key]["submissions"], f"stopped by {_text(data.get('by')) or 'nobody'}")
             return [("link", key) for key in stopped]
         if event == FILING_EVENT and actor and data.get("call") is not None:
             call = str(data["call"])
@@ -411,11 +421,9 @@ class RunView:
                     link["status"] = "reviewing" if passed else "coding"
         elif event == "gate.start" and open_now:
             link["status"] = "checking"
-            if not submissions or submissions[-1]["gate"] is not None:
-                submissions.append(_submission(len(submissions) + 1))
+            _next_submission(submissions)
         elif event == "gate.result":
-            if not submissions or submissions[-1]["gate"] is not None:
-                submissions.append(_submission(len(submissions) + 1))
+            _next_submission(submissions)
             passed = data.get("passed") is True
             failing = [str(c) for c in data.get("failing_checks") or () if c]
             reason = str(data.get("reason") or "").strip().splitlines()
@@ -427,7 +435,7 @@ class RunView:
             if not submissions or submissions[-1]["review"] is not None or submissions[-1]["gate"] != "passed":
                 submissions.append(_submission(len(submissions) + 1))
             approved = data.get("approved") is True
-            submissions[-1].update(review="approved" if approved else "rejected",
+            submissions[-1].update(review="approved" if approved else "rejected", unjudged=None,
                                    issues=[] if approved else [str(i) for i in data.get("issues") or () if i])
             if open_now:
                 link["status"] = "reviewing" if approved else "coding"
@@ -438,8 +446,11 @@ class RunView:
         elif event == LINK_CLOSED:
             if data.get("status") == "committed":
                 link.update(status="committed", commit=link["commit"] or _text(data.get("commit_sha")))
-            elif open_now:
+                return touched
+            if open_now:
                 link["status"] = "stopped" if data.get("status") == "stopped" else "closed"
+            ended = _text(data.get("status")) or "closed"
+            _unjudged(submissions, _text(data.get("reason")) or f"the link ended (status {ended}), no reason recorded")
         else:
             return []
         return touched
@@ -772,8 +783,60 @@ def link_activity(rows: Iterable[Mapping[str, Any]], link: str, after: int | Non
     return LinkActivity(link=link, entries=entries) if opened and group else None
 
 
+def link_brief(rows: Iterable[Mapping[str, Any]], link: str) -> LinkBrief | None:
+    """The brief of link ``link`` (``<group>#<brief_id>``) read from ``rows``: the call and the index the fold
+    computes for it (:meth:`RunView._filed_by`), and the item at that index of the ``links`` its holder's
+    ``author_chain`` call row with that call id holds (its ``args`` parsed). ``None`` when the ledger has no such
+    link; a link no filing names, or whose call row is not on the ledger, answers no brief."""
+    rows = list(rows)
+    view = RunView(segments=lambda text: [], alive=False)
+    view.apply(rows)
+    opened = view._links.get(link)
+    if opened is None:
+        return None
+    call, index, brief = opened["call"], opened["brief_index"], None
+    for row in rows if call is not None and index is not None else ():
+        data = row.get("data") if isinstance(row.get("data"), Mapping) else {}
+        if not str(row.get("event") or "").endswith(TOOL_CALL_SUFFIX) or row.get("actor") != opened["holder"] \
+                or data.get("tool") != AUTHOR_CHAIN or data.get("tool_call_id") != call:
+            continue
+        try:
+            args = json.loads(data.get("args") or "")
+        except (TypeError, ValueError):
+            continue
+        links = args.get("links") if isinstance(args, Mapping) else None
+        if isinstance(links, list) and 0 <= index < len(links) and isinstance(links[index], Mapping):
+            brief = dict(links[index])
+    return LinkBrief(link=link, call=call, index=index, brief=brief)
+
+
 def _submission(n: int) -> dict[str, Any]:
-    return {"n": n, "gate": None, "failing": [], "review": None, "issues": []}
+    return {"n": n, "gate": None, "failing": [], "review": None, "issues": [], "unjudged": None}
+
+
+def _undecided(submission: Mapping[str, Any]) -> bool:
+    """Whether a submission still waits for a verdict: its gate's, or the co-lead's after a gate that passed (a
+    gate rejection is decided: no review runs for it)."""
+    return submission["gate"] is None or (submission["gate"] == "passed" and submission["review"] is None)
+
+
+def _unjudged(submissions: list[dict[str, Any]], reason: str) -> None:
+    """The link ended: its last submission, when it still waits for a verdict and names no reason yet, will never
+    be judged, for ``reason``."""
+    if submissions and _undecided(submissions[-1]) and submissions[-1]["unjudged"] is None:
+        submissions[-1]["unjudged"] = reason
+
+
+def _next_submission(submissions: list[dict[str, Any]]) -> None:
+    """A gate starts or answers: a new submission when the last one has its gate verdict (a review that ended
+    without a verdict then names it), else the last one runs again (a gate the stop cut is not charged), its
+    reason cleared."""
+    if submissions and submissions[-1]["gate"] is None:
+        submissions[-1]["unjudged"] = None
+        return
+    if submissions and submissions[-1]["gate"] == "passed" and submissions[-1]["review"] is None:
+        _unjudged(submissions, UNREVIEWED)
+    submissions.append(_submission(len(submissions) + 1))
 
 
 def _count(value: Any) -> int | None:

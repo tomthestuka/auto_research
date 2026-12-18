@@ -169,7 +169,8 @@ channels, topologies) lives in react-query's cache. The open run's live view com
   its card, `NODE_SIZE` 220×92: icon, label, "root" badge, sublabel, summary line, a problem count badge on the
   card's corner. A co-lead's card is dashed; a selected card has a ring. Every addition is `aria-hidden`, so the
   name stays `nodeName`'s; with `role="button"`, its own click
-  and Enter/Space handling and `aria-pressed` when selected; React Flow's own selection, dragging and node focus
+  and Enter/Space handling and `aria-pressed` when selected (a link group, `MapNode.expanded` set, is a disclosure
+  instead: `aria-expanded`, never selected); React Flow's own selection, dragging and node focus
   are off. A ghost node (what a seat may spawn, the target of a dashed edge) is `role="note"`, its label split
   on commas into chips under "may spawn".
 
@@ -289,14 +290,21 @@ stale).
 `?after=<the last_seq the data stands at>` and merges the entries by seq (a tool use gains its result in place); one
 fetch at a time, none while the whole fetch is in flight, none for an update that leaves `last_seq` alone).
 
+`useLinkBrief(runId, link | null)` (small_defects row 1; `GET /api/runs/{id}/links/{link}/brief`, the id encoded
+whole; key `queryKeys.linkBrief(runId, link, call, index)`, the link's `call` and `brief_index` from the store, so a
+change of either fetches it again and nothing else does; never stale).
+
 **`run/LinkPanel.tsx`** — `LinkPanel({runId, link, running, onOpenUnit})`, the content of the panel slot for `?link=<id>`
 (`RunPage` wraps it in a `FloatingPanel`, region `linkPanelLabel(link)` = "Link <n> <tool>"; an id the run does not
 hold reads "No coding link X in this run yet."). Header: label, status pill, spend, `withHarness(coder, runtime)` and toolkit (the Coder fact names the harness the same way; with no coder, no harness). Tabs: **Brief**
-(`briefOf(holderSession, link)`: the item at `link.brief_index` of the `links` of the holder's `author_chain` call whose
-call id is `link.call` (as the server saw it filed); its science context, expected behaviour and observed issue; when no
-filing names the link or the session holds no such call, it says so and shows the link line's facts), **Coder** (the activity: a `text` entry as markdown, a `tool`
+(`useLinkBrief`: the server reads the item at `link.brief_index` of the `links` of the holder's `author_chain` call
+`link.call` from that call's row on the ledger, so a compacted holder session does not hide it; its science context,
+expected behaviour and observed issue; with no brief, "No author_chain call of <holder> names this link." and the
+link line's facts; a failed read, "The brief could not be read: <reason>"), **Coder** (the activity: a `text` entry as markdown, a `tool`
 entry collapsed under the tool's name with input and result inside), **CI** (each submission's gate and failing checks),
-**Review** (each submission's verdict and issues, "Open <co-lead>" opening its own session), **Commit** (the sha, else
+**Review** (each submission's verdict and issues, "Open <co-lead>" opening its own session; a submission without a
+verdict reads "never judged: <unjudged>" in CI and Review when the fold's `LinkSubmission.unjudged` names why, else
+"running" (CI) or "not judged yet" (Review)), **Commit** (the sha, else
 why none). It has no steer box.
 
 **`api/stream.ts`** — `useRunStream(runId | undefined) → Connection`: resets the run's view, connects, applies
@@ -534,6 +542,18 @@ opens no stream (the shell does). Three parts: the top bar, the map, the dock.
   and its spend; a co-lead whose `UnitUpdate.link` names a link held hangs from that node, never from its holder
   (its `parent` stays the holder, as production records it). The card is dashed with a pipeline icon
   (`DEFINITION_ICON.link`); the legend counts units only. `RunMap`'s `links` come from `runs[id].links`.
+- A holder of two or more coding links (small_defects row 2; step 7's ten links under one holder drew every node too
+  small to read) shows them as one group node: `treeOf(units, attended, asker, links, expanded = new Set())` adds
+  `links:<holder>` (`linkGroupId`), labelled "<n> coding links", its second line and tooltip the links' states with
+  counts in the order committed, closed, stopped, failed, coding, checking, reviewing ("9 committed, 1 closed", its
+  `linkStatus`, so its name reads "<n> coding links, <states>"), its spend the sum of the links' `cost_usd`, its colour
+  the most active link's (working, then failed, then stopped, then filed), dashed with the pipeline icon, an edge
+  from its holder. Folded (the holder not in `expanded`), its links and the co-leads naming them are not drawn;
+  expanded, each link hangs from the group and its co-lead from the link. `RunMap` keeps the expanded holders: a
+  click (or Enter/Space) on the group toggles it and opens no panel; a selection that lands inside a folded group (a
+  link through `?link=`, its co-lead through the inspector or palette; `groupHolding(selected, units, links)`)
+  expands it once, and a click folds it again. The legend counts the run's units, those a folded group hides
+  included. A holder of one link keeps its link node. Layout stays `layoutGraph`'s dagre, top to bottom.
 - Selection is the URL's `?unit=<instance>` (a node, the overseer chip): the unit's session floats over the map in
   a `FloatingPanel` (region "Session <instance>", header its `StatusDot` and name, "Close session" and Escape clear
   the selection; one at a time; an instance the run does not hold yet reads "No unit named X in this run yet.").
@@ -753,9 +773,9 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 | `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer card, legend, banner |
 | `SessionPanel` | run/SessionPanel.tsx | the unit inspector: header, Activity / Brief / Details, the unit's box (answers its open question, else steers) and its reply |
 | `withHarness` | common/harness.ts | `text · harness`, the harness dropped when null or empty: the one join of a model or coder string and its harness |
-| `LinkPanel`, `linkPanelLabel`, `briefOf` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
+| `LinkPanel`, `linkPanelLabel` | run/LinkPanel.tsx | a coding link's panel: Brief, Coder, CI, Review, Commit |
 | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` | components/ui/tabs.tsx | shadcn tabs (Radix) |
-| `RunMap`, `treeOf` | run/RunMap.tsx | the instance tree, overseer chip, legend, banner |
+| `RunMap`, `treeOf`, `linkGroupId`, `groupHolding` | run/RunMap.tsx | the instance tree, link groups, overseer chip, legend, banner |
 | `Dock`, `DockProps`, `openQuery`, `questionOf`, `awaitsHuman`, `waitingCount`, `LAUNCH_PING` | run/Dock.tsx | the run's dock: thread (the open entry marked waiting, its Reply), the jump chip, the message box (told to the team) and commands |
 | `FloatingPanel`, `FloatingPanelProps`, `useWide` | common/FloatingPanel.tsx | a panel's frame: header, back or close control, Escape, focus back; `xl` or wider |
 | `PanelSplit`, `PanelSplitProps` | common/PanelSplit.tsx | the map, the open panel and the dock: a resizable split from `xl`, the panel in the dock's place below |
@@ -992,3 +1012,11 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
 - 2026-12-17 — Module announce review F3: the panel's box answers only with words begun for that question; words
   begun with no question open, or placed by a `/steer`, are kept with "<instance> asked a question while you typed"
   and answer on the next Enter. Tests: steer words then a question; a `/steer` into an agent with a question open.
+- 2026-12-17 — Module small_defects row 1: the link panel's Brief tab reads `GET /api/runs/{id}/links/{link}/brief`
+  (`useLinkBrief`, `getLinkBrief`; `briefOf` and the holder-session read removed), so a compacted holder still shows
+  the brief; CI and Review read "never judged: <reason>" for a submission the fold marks `unjudged`. The test
+  server answers the brief route with no brief by default. Types regenerated; `dist/` rebuilt.
+- 2026-12-17 — Module small_defects row 2: a holder of two or more coding links shows one group node on the run map
+  (`links:<holder>`, "<n> coding links", its links' states with counts, their summed spend, the most active colour),
+  folded by default; a click toggles it, a selection inside expands it; `MapNode.expanded` (`aria-expanded`); the
+  legend counts units from the stream. `dist/` rebuilt.

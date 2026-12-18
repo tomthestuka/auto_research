@@ -108,7 +108,7 @@ Async-first throughout ([CLAUDE.md §10](../../.claude/rules/testing.md#10-tech-
   is a warning),
   `models.media_probe.check_member_media` (registered last: every distinct configured chat
   member answers one tiny image and one tiny PDF through the real call; paid, its cost on the
-  ledger; Z1e),
+  ledger, not sent once an earlier check failed; Z1e),
   `storage.check_database_health` (the runtime SQLite DB exists with its full schema,
   created if absent — so a fresh run's first `text_search` can't hit `no such table: papers`),
   `sandbox.review.check_author_reviewer_decorrelation`,
@@ -676,3 +676,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-16 — `run_access.rows_from(..., needles=)`: a filtered read of a ledger's new lines (`read_rows`' own filter).
 - 2026-12-17 — Row H6 (module ui_harness): `RunControl.clear_inboxes(reason=)` clears every pending inbox, each recorded `inbox.cleared`; a finished run calls it before its units end (`graph.runtime.end_units`).
 - 2026-12-17 — Module announce: inbox kind `announcement` (`run_control.ANNOUNCEMENT`, in `WAKING_KINDS`), rendered as the human's word to the whole team.
+- 2026-12-17 — Module small_defects, row 5: the paid `member_media` check is marked `not_run_after_failure` ("not sent"), as the channel ping is.
