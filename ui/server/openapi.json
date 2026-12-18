@@ -870,7 +870,7 @@
               }
             ],
             "default": null,
-            "description": "Why a submission still waiting for a verdict (its gate's, or the co-lead's after a gate that passed) will never get one, from the ledger: the `reason` of the `analyst.tool.link_record` line that ended the link uncommitted, `stopped by <by>` from `pipeline.chain.stopped`, the coding program's start failure, or `the review ended without a verdict` once the next submission starts. None for a decided submission (a gate rejection, a co-lead verdict) and for one that may still be judged.",
+            "description": "Why a submission still waiting for a verdict (its gate's, or the co-lead's after a gate that passed) will never get one, from the ledger: the `reason` of the `analyst.tool.link_record` line that ended the link uncommitted (`the link ended (status <s>), no reason recorded` when it has none), `stopped by <by>` from `pipeline.chain.stopped`, or `the review ended without a verdict` once the next submission starts. None for a decided submission (a gate rejection, a co-lead verdict) and for one that may still be judged.",
             "title": "Unjudged"
           }
         },

@@ -193,8 +193,7 @@ and keys it reads are module constants.
   link, so a cap of one gives one submission. `unjudged` (small_defects row 1): why a submission that still waits
   for a verdict (its gate's, or the co-lead's after a gate that passed) will never get one, set on the link's last
   submission when the link ends: the `reason` of an uncommitted `analyst.tool.link_record` (else `the link ended
-  <status>`), `stopped by <by>` from `pipeline.chain.stopped`, `the coding program did not start: <error>` from
-  `coder.start_failed`; and `the review ended without a verdict` when a gate opens the next submission while the
+  (status <status>), no reason recorded`), `stopped by <by>` from `pipeline.chain.stopped`; and `the review ended without a verdict` when a gate opens the next submission while the
   last one passed with no review. A decided submission (a gate rejection, a co-lead verdict) never gets one; a
   gate the stop cut runs again on the same submission (the stop does not charge it), which clears its reason, as
   does a verdict that lands on it. `cost_usd`: the sum of `cost.call` with role `coder` whose `group`
@@ -519,3 +518,4 @@ A socket file is never read as a running run. Each call uses a fresh client and 
   the line that ended the link or the next submission's gate; `GET /api/runs/{id}/links/{link}/brief`
   (`LinkBrief`, `fold.link_brief`) reads a link's brief from the holder's `author_chain` call row on the ledger.
   OpenAPI and `api.ts` regenerated.
+- 2026-12-17 — Module small_defects review (main's ruling): `coder.start_failed` gives a submission no `unjudged` reason; a link record with no reason reads `the link ended (status <s>), no reason recorded`.

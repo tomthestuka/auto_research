@@ -443,8 +443,6 @@ class RunView:
             link.update(status="committed", commit=_text(data.get("commit_sha")) or link["commit"])
         elif event == "coder.start_failed" and open_now:
             link["status"] = "failed"
-            cause = _text(data.get("error")) or "no cause recorded"
-            _unjudged(submissions, f"the coding program did not start: {cause}")
         elif event == LINK_CLOSED:
             if data.get("status") == "committed":
                 link.update(status="committed", commit=link["commit"] or _text(data.get("commit_sha")))
@@ -452,7 +450,7 @@ class RunView:
             if open_now:
                 link["status"] = "stopped" if data.get("status") == "stopped" else "closed"
             ended = _text(data.get("status")) or "closed"
-            _unjudged(submissions, _text(data.get("reason")) or f"the link ended {ended}")
+            _unjudged(submissions, _text(data.get("reason")) or f"the link ended (status {ended}), no reason recorded")
         else:
             return []
         return touched
