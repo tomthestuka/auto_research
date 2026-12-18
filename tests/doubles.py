@@ -416,6 +416,9 @@ class ScriptedRuntime:
         #: The driver's reads waiting in :meth:`next_event`; set at each change (:meth:`_settled`).
         self._getters = 0
         self._tick = asyncio.Event()
+        #: The runtime is inside :meth:`_settled`, or in its own tool's post-hook check (see :attr:`held_by_driver`).
+        self._in_settled = False
+        self._in_check = False
         self._turn: asyncio.Task | None = None
         self._stop = False
         self._pending: list[tuple[str, str]] = []
@@ -453,6 +456,7 @@ class ScriptedRuntime:
             return
         self.interrupts += 1
         self._stop = True
+        self._poke()  # a wait for the driver ends at the interrupt
         if self._call is not None and not self._call.done():
             self._call.cancel()
 
@@ -495,17 +499,42 @@ class ScriptedRuntime:
     # -- the runtime's own loop --
 
     async def _settled(self) -> None:
-        """Wait until the driver has read every event and handled it: the queue empty and the
-        driver back waiting for the next (``claude_agent_sdk`` ``_settled``, which its pre-tool
-        hook waits for), however long its handling took."""
+        """Wait until the driver has read every event and is back waiting for the next
+        (``claude_agent_sdk`` ``_settled``, which its pre-tool hook waits for), however long its
+        handling of the events took; an interrupt ends the wait too (``_until`` releases on it).
+
+        The limit: the wait sees the driver's read (:meth:`next_event`) and nothing else. A driver
+        reacting to a wake (a door result's poke: the caps check, a grace steer) keeps its read
+        pending, so it counts as waiting and this wait does not cover that reaction. What covers it
+        here is production's own hold, which a runtime of this kind must honour as an SDK does: the
+        door's ``result_held`` for a door result, ``SessionSpec.checked`` for the runtime's own
+        tool's result; no fixed floor of passes (that is :class:`DoorScriptRuntime`'s,
+        ``_REQUEST_PASSES``)."""
         if self.eager:
             await asyncio.sleep(0)
             return
-        while True:
-            tick = self._tick
-            if self._events.empty() and self._getters > 0:
-                return
-            await tick.wait()
+        self._in_settled = True
+        try:
+            while True:
+                tick = self._tick
+                if self._ready():
+                    return
+                await tick.wait()
+        finally:
+            self._in_settled = False
+
+    def _ready(self) -> bool:
+        """The runtime may step on: stopped, or the queue empty and the driver back waiting."""
+        return self._stop or (self._events.empty() and self._getters > 0)
+
+    @property
+    def held_by_driver(self) -> bool:
+        """The runtime can go no further without the driver: it waits in :meth:`_settled` for a
+        driver that has not read its events, or in its own tool's post-hook check
+        (``SessionSpec.checked``), or its turn is over. A test slowing the driver reads it: the
+        driver may go on once the runtime is held."""
+        over = self._turn is not None and self._turn.done()
+        return over or self._in_check or (self._in_settled and not self._ready())
 
     def _poke(self) -> None:
         tick, self._tick = self._tick, asyncio.Event()
@@ -583,7 +612,11 @@ class ScriptedRuntime:
                     # it and ran the check it made due (``SessionSpec.checked``).
                     checked = getattr(self.spec, "checked", None)
                     if checked is not None:
-                        await checked(call.id)
+                        self._in_check = True
+                        try:
+                            await checked(call.id)
+                        finally:
+                            self._in_check = False
                 parts.append(ToolResultPart(tool_call_id=call.id, name=call.name, content=text,
                                             is_error=error, **media))
                 await self._settled()
@@ -1856,7 +1889,10 @@ class Calls:
     parallel: bool = False
 
 
-#: Loop passes a request or a tool run of :class:`DoorScriptRuntime` takes before it waits for the driver.
+#: Loop passes a request or a tool run of :class:`DoorScriptRuntime` takes before it waits for the driver:
+#: its request latency, and the time the driver has to act on a wake (a door result's poke: the caps
+#: check, a grace steer), which its wait for the driver's read does not see (the driver keeps that
+#: read pending while it reacts). A reaction longer than this many passes is not covered.
 _REQUEST_PASSES = 50
 
 
@@ -1904,6 +1940,7 @@ class DoorScriptRuntime:
             return  # no turn running: nothing happens, nothing is emitted
         self.interrupts += 1
         self._stop = True
+        self._poke()  # a wait for the driver ends at the interrupt
 
     async def next_event(self):
         self._getters += 1
@@ -1915,19 +1952,20 @@ class DoorScriptRuntime:
             self._poke()
 
     async def _settle(self) -> None:
-        # An SDK's request and a tool's run take time (the passes, in which the driver acts on a
-        # poke or a wake); then the runtime steps on only once the driver has read every event and
-        # handled it: the queue empty and the driver back waiting for the next (``claude_agent_sdk``
-        # ``_settled``, which its pre-tool hook waits for), however long its handling took. An eager
-        # runtime takes its next step at once (the Claude CLI starts the next request as soon as a
-        # result is back).
+        # An SDK's request and a tool's run take time (``_REQUEST_PASSES`` loop passes, in which the
+        # driver acts on a poke or a wake: that reaction is covered by this floor alone, the wait
+        # below sees only the driver's read); then the runtime steps on only once the driver has
+        # read every event and is back waiting for the next (``claude_agent_sdk`` ``_settled``,
+        # which its pre-tool hook waits for), however long its handling of the events took, or
+        # once it is interrupted (``_until`` releases on it). An eager runtime takes its next step
+        # at once (the Claude CLI starts the next request as soon as a result is back).
         if self.eager:
             return
         for _ in range(_REQUEST_PASSES):
             await asyncio.sleep(0)
         while True:
             tick = self._tick
-            if self.events.empty() and self._getters > 0:
+            if self._stop or (self.events.empty() and self._getters > 0):
                 return
             await tick.wait()
 
