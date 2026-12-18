@@ -424,8 +424,8 @@ there can still run past their scripts.
 
 **This machine** (moved 2026-11-21 to `/home/tomth/AR`)
 - **Set up 2026-11-21:** HEASoft 6.37.1 (HEASARC conda, XSPEC 13.0.1, python 3.14, + `mcp`) at `~/astro-software/heasoft` as the human `astropy` env; CALDB (IXPE, NuSTAR, geomag) at `~/astro-software/CALDB`; local store under `ar_runtime/store{,.d,.run}`; fixture paper in `ar_runtime/papers/`. **Absent:** `/data/fzhou` (test data, relxill), `lualatex`, XSPEC model data (`ftgetmodeldata` when needed; the toolkit's models need none), a compiler for relxill (the slow fits and `boot.py` report it not loaded); `envs/xspec` re-locked for 6.37.1 / Python 3.14 (toolkit `efff693`; PyXspec loads gsl, fftw, icu and tcl from the HEASoft prefix, which the external's stamp does not cover, §9.6 accepted risk), xspec_utils' Cyg X-1 refusal test marked `slow` (`3826205`); preflight `toolkit_data_sets` fails until every declared data set is stored. `test_live_blue_ref_chain.py` and the provenance-html worker cells need the IXPE data.
-- **Known non-live failures (3, 2026-11-28):** google-genai census ×2, `test_sandbox` unknown-tool exit 127 ×1 (the
-  conda Terms-of-Service errors closed: the builder passes `--override-channels -c conda-forge`).
+- **Known non-live failures:** none (2026-12-17, module test_health: the google-genai census and the unknown-tool
+  exit 127 pass).
 - **Live cells to re-check:** run on the 6a-tails code (2026-12-02/03, `logs/dev/l6a-tails/`): compaction B9 ($0.80),
   `test_live_loader_authoring.py` 2 of 2, the vendor cell on all five vendors (DeepSeek on `deepseek-flash`) with
   their replays, coder-wait's 10 mechanism cells, the coordinator's wait and its stop while parked, and the configured
@@ -519,9 +519,14 @@ call stamps name the submitted worktree as toolkit root (it cites nothing); one-
 either); a submit cancelled during the co-lead's review leaves `submits_used` +1 in memory, shown in the run-end link
 record (a resume reads `pipeline.link.counts`, which has none). Parked: CIStore relay "Task was destroyed but it is
 pending!" (87 records in S7's backend.log, one burst per CI test run's end); two deterministic reproductions against
-the real gateway pass; trigger not identified, no fix without a reproduction. Flaky under load:
-`tests/test_unit_processes.py::test_a_units_tmp_is_shared_by_its_shell_and_opener_its_own_and_fresh_at_its_start`
-(1 in ~27 under load, 2026-12-17; undiagnosed). Test harness: `tests/test_store_catalog.py`'s Postgres fixture errors (`initdb` not found)
+the real gateway pass; trigger not identified, no fix without a reproduction. Flaky under load (2026-12-17, module test_health: 28 rounds
+of the list under 6 CPU hogs and 4 full suites at -n 4): `test_store_reconcile.py` never_adopted (0 of 28, 0 of 4;
+failed once in small_defects' full run) and takeover…stays_flagged (0 of 28, 0 of 4);
+`test_unit_processes.py::test_a_units_tmp_is_shared…` (0 of 28, 0 of 4; 1 in ~27 in dev_small);
+`test_store_servers.py` held_set ready bound (the S3 gateway slow to answer under load; not rerun); the vitest
+NewRunPage D2/D3 and LaunchNav N1 render tests under 5 s before the 15 s limit (now owned by the web suite). Fixed and
+off the list: the oracle snapshot's Vite cache write, the stop missing the Claude coder's turn, the env heartbeat
+order, the web suite's 5 s limit, `test_unit_driver` door-then-native. Test harness: `tests/test_store_catalog.py`'s Postgres fixture errors (`initdb` not found)
 instead of skipping when the conda env's `bin` is not on PATH.
 
 **Found in S7 (2026-12-17), open:**

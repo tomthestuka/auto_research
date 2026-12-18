@@ -428,3 +428,10 @@ periods, one clause per ruling; detail in git history.
   terminal channel on prompt_toolkit (main's ruling): one question at a time, a line typed for a question that closed
   goes to its asker as a steer, an unentered line is dropped after the response window, the run's close ends it; the
   cli channel is built per run. Its first coordinator was stopped by safeguards; a second finished from the branches.
+- 2026-12-17 — Module test_health merged (user: "we fix the failing tests; first make sure they didn't expose
+  production failures"): two production races fixed (a stop missed a Claude coder whose reply had just woken its
+  drive: an eager interrupt in `AuthoringSession.halt`; a build's heartbeat named its environment before
+  `env.build.start`: the start is recorded first and awaited); the rest were the tests' own (the oracle snapshot
+  counted Vite's cache; scripted runtimes settled by loop passes; the web suite's 5 s limit, now 15 s by its config;
+  the census and exit-code tests behind today's SDK and code). Known non-live failures: none. Its first coordinator was
+  stopped by safeguards; a second finished from the branch.
