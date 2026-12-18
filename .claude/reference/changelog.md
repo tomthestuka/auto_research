@@ -421,3 +421,10 @@ periods, one clause per ruling; detail in git history.
   user ruling). Closing modules: ui_harness, dev_small, ui_dock, report_marks, stage_retry, flag_generation, announce;
   main green (full 6258 passed, 3 known; oracle 487). Research for Phase 4 in logs/dev/research/ (agent_discipline,
   background_calls, step7_audit). Phase 4 is the user's to define; CLAUDE.md is archived as CLAUDE_p3.md then.
+- 2026-12-17 — Module small_defects merged (user: "fix those little defects"): a never-judged submission says why
+  (the link record's reason, "stopped by <by>", "the review ended without a verdict"); the Brief tab reads the holder's
+  call from the ledger; a holder's 2+ coding links fold into one map node; `store_statement_timeout_s` setting; the paid
+  member_media check is not sent after a failed check; `store start` refuses a bad socket folder in one message; the
+  terminal channel on prompt_toolkit (main's ruling): one question at a time, a line typed for a question that closed
+  goes to its asker as a steer, an unentered line is dropped after the response window, the run's close ends it; the
+  cli channel is built per run. Its first coordinator was stopped by safeguards; a second finished from the branches.

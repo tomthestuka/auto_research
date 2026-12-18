@@ -279,7 +279,9 @@ announcement: it reaches every agent of the team at its next step (the reviewer,
 overseer, never a coding link's coder or reviewer), and the bot confirms whom it reached. Files go only with a reply to
 a question; a file sent otherwise is not passed on, though its caption is announced. An edit is not passed on; send a
 new message. With `--human cli` the terminal shows the agents' questions one at a time, in the order asked; the line
-you type answers the question shown. With `channel_mirror: true` the agents' messages to each other are copied to your
+you type answers the question shown when you began typing; if that question is answered in the browser meanwhile,
+your line goes to the agent who asked it once you press Enter, and the next question appears after it. A line not
+entered within the response window is not sent. With `channel_mirror: true` the agents' messages to each other are copied to your
 chat, read-only.
 
 ### In a browser

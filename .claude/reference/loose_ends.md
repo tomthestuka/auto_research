@@ -525,6 +525,7 @@ the real gateway pass; trigger not identified, no fix without a reproduction. Fl
 instead of skipping when the conda env's `bin` is not on PATH.
 
 **Found in S7 (2026-12-17), open:**
+- **A link record can carry no reason.** `units/pipeline.py` `_record_link` writes `reason` = `MergeFlowResult.reason`, which defaults to "" (`schemas/merge.py`), so a failed or needs_human result with no reason gives a link record with none; the link panel reads "no reason recorded". Fix site: the writer, so every uncommitted result names its reason.
 - **UI residuals (ui_harness, ui_dock):** the map legend wraps on a narrow pane; a fault between the route's return and the run's finished record could clear the steers of a run that is then resumable; the dock's jump line covers the newest ~34 px until the next scroll; the dock's observer stub never reports on observe, so the browser's first callback is untested.
 - **The commit stage does not retry.** Every other pipeline stage retries its own passing infrastructure failure (module stage_retry); the commit needs an idempotent landing (detect a commit already on the branch) and a transient class for git errors first.
 - **A human's words wait behind a holder's blocking call.** `submit_for_review` holds the holder for the gate plus the review (~10 min in S7). Steers (03:10, 03:13) and the human's answer to the holder's own question (03:21) were delivered only when the call returned. The edge from the human into a busy holder has no path during that call.
