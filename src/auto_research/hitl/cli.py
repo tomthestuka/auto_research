@@ -105,9 +105,23 @@ class TerminalHandler:
         return HumanResponse(query_id=query.id, answer=answer.strip(), source="cli")
 
     async def _closed_line(self, prompt: asyncio.Future[str], query: HumanQuery, turn: asyncio.Lock) -> None:
-        """Wait for the line typed for ``query`` (closed meanwhile), pass it on, then free the terminal."""
+        """Wait for the line typed for ``query`` (closed meanwhile) at most ``response_timeout_s()`` from the close,
+        pass it on, then free the terminal. A line not entered within the window, or still held when the run
+        closes (:meth:`aclose`), is not sent, and the terminal says so."""
+        window = response_timeout_s()
         try:
-            await self._pass_on((await prompt).strip(), query.asked_by)
+            text = (await asyncio.wait_for(asyncio.shield(prompt), timeout=window)).strip()
+        except TimeoutError:
+            print(f"That line was not sent: its question was closed and the line was not entered within "
+                  f"{window:g} s.", file=sys.stderr, flush=True)
+            await _end(prompt, turn)
+            return
+        except asyncio.CancelledError:
+            print("That line was not sent: the run ended.", file=sys.stderr, flush=True)
+            await _end(prompt, turn)
+            raise
+        try:
+            await self._pass_on(text, query.asked_by)
         finally:
             await _end(prompt, turn)
 
@@ -123,6 +137,14 @@ class TerminalHandler:
 
         reply = await steer_command(self._ctx, asker, text, source="cli")
         print(str(reply), file=sys.stderr, flush=True)
+
+    async def aclose(self) -> None:
+        """The run ends (``graph.runtime._close_connector``): a line still held for a closed question is not sent;
+        its prompt ends and the terminal is freed."""
+        held = list(self._lines)
+        for line in held:
+            line.cancel()
+        await asyncio.gather(*held, return_exceptions=True)
 
     def _line_done(self, task: asyncio.Task) -> None:
         """Forget a finished line; one that failed is logged, never silent."""

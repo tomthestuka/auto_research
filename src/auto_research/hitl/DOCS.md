@@ -304,8 +304,12 @@ directly) so the preflight can import it without pulling the graph/LLM stack.
   typing begun, the prompt stays, and the line, once entered, answers no question: it goes to the closed
   question's asker as a steer (`hitl.commands.steer_command(ctx, asker, text, source="cli")`, as a Telegram
   reply-to a closed question), the run's reply printed to stderr; before the run attached its commands it is
-  refused with a notice ("That line reached nobody: …"); only then is the next question shown. A failed
-  pass-on is logged. The prompt runs with `handle_sigint=False` and `set_exception_handler=False`, so the
+  refused with a notice ("That line reached nobody: …"); only then is the next question shown. The held
+  line waits at most `response_timeout_s()` from its question's close: not entered by then, its prompt ends,
+  the terminal says "That line was not sent: …", and the next question is shown (main's ruling on the module
+  review), so a half-typed line never holds the terminal for ever. `aclose()` (the run's close,
+  `graph.runtime._close_connector`) ends every held line the same way ("That line was not sent: the run
+  ended."). A failed pass-on is logged. The prompt runs with `handle_sigint=False` and `set_exception_handler=False`, so the
   run's own SIGINT handler and loop exception handler stay installed, and binds Ctrl-C (a keystroke in the
   prompt's raw mode) to raising SIGINT, so it interrupts the run as at the terminal otherwise. No thread reads
   the terminal: a prompt nobody answers holds nothing at the process's exit (the bpo-39812 daemon-thread
@@ -571,3 +575,4 @@ Compacted 2026-11-21 (D1) and 2026-12-02 (by period); detail in git history.
 - 2026-12-17 — Module announce (main's ruling (b)): a Telegram reply-to a closed question (answered, from the UI, or timed out) reaches its asker as a steer through `steer_command`, a refusal posted as is; `_closed` maps each closed question's message ids to its asker; `_announce` became `_pass_on`.
 - 2026-12-17 — Module small_defects row 4 (user ruling; main's option 1): a typed line answers only the question shown when its typing began. The terminal reads through prompt_toolkit's cancellable prompt (`cli.TerminalHandler`); a question closed with nothing typed ends the prompt, one closed while typing goes on until Enter and its line reaches the closed question's asker as a steer (`steer_command`, source `cli`; refused "reached nobody" before the run takes commands), then the next question is shown. The shared `input()` read on a daemon thread (`_stdin_read`, `_read_stdin_line`) and the residual are gone; `prompt_toolkit` declared in `environment.yml`.
 - 2026-12-17 — Module small_defects review of row 4: the `cli` channel names the class `cli.TerminalHandler`, built per run like every connector (the module-level `cli_stdin_handler` instance is gone): `channel_of` named an instance of it no channel, and its command context outlived its run.
+- 2026-12-17 — Module small_defects review (main's rulings): a line held for a closed question waits at most `response_timeout_s()` from the close, then is not sent with a notice and the terminal passes to the next question; `TerminalHandler.aclose()` ends held lines at the run's close.
