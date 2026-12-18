@@ -14,6 +14,7 @@ reach the terminal's read, so each test fails: that read is the defect's cause."
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 
 import pytest
@@ -173,3 +174,67 @@ def test_a_question_that_times_out_frees_the_terminal_for_the_next(monkeypatch):
 
     response = _terminal(run, monkeypatch)
     assert response.answer == "a power law"
+
+
+def test_a_line_left_unentered_for_a_closed_question_is_not_sent_after_the_window(monkeypatch, capsys):
+    """Review F1 (main's ruling): the person types for Q1 and walks away; the browser answers Q1. The held line waits
+    at most ``response_timeout_s`` from the close; then it is not sent (the terminal says so, no inbox receives
+    it) and Q2 is shown, so a half-typed line never holds the terminal for ever."""
+    from auto_research.hitl import cli
+
+    monkeypatch.setattr(cli, "response_timeout_s", lambda: 0.5)
+
+    async def run(handler, keys, shown):
+        from auto_research.hitl.edge import HumanEdge
+
+        control = RunControl()
+        handler.attach_commands(_context(control))
+        edge = HumanEdge(handler)
+        q1, q2 = _questions()
+        one = asyncio.create_task(edge(q1))
+        await _until(lambda: shown == [q1.message], "the first question shown")
+        two = asyncio.create_task(edge(q2))
+        keys("use the 2-8")  # typing began; Enter never comes
+        await asyncio.sleep(0.2)
+        assert edge.answer(q1.id, "from the browser") == (True, "")
+        await asyncio.wait_for(one, 5)
+        closed = time.monotonic()
+        await _until(lambda: shown == [q1.message, q2.message], "the second question shown")
+        waited = time.monotonic() - closed
+        keys("a power law\r")
+        second = await asyncio.wait_for(two, 5)
+        return waited, second, _kinds(control)
+
+    waited, second, inboxes = _terminal(run, monkeypatch)
+    assert waited < 3, waited  # the window (0.5 s) and the prompt's teardown, not for ever
+    assert all(entries == [] for entries in inboxes.values()), inboxes
+    assert (second.answer, second.source) == ("a power law", "cli")
+    assert "That line was not sent" in capsys.readouterr().err
+
+
+def test_the_runs_close_ends_a_held_line_unsent_with_a_notice(monkeypatch, capsys):
+    """Review F3 (main's ruling): a line typed for a closed question is still held when the run closes its human
+    channel (production's close, ``graph.runtime._close_connector``): it is not sent, the terminal says so, and an
+    Enter afterwards reaches no inbox."""
+    async def run(handler, keys, shown):
+        from auto_research.graph.runtime import _close_connector
+        from auto_research.hitl.edge import HumanEdge
+
+        control = RunControl()
+        handler.attach_commands(_context(control))
+        edge = HumanEdge(handler)
+        q1, _ = _questions()
+        one = asyncio.create_task(edge(q1))
+        await _until(lambda: shown == [q1.message], "the question shown")
+        keys("use the 2-8")
+        await asyncio.sleep(0.2)
+        assert edge.answer(q1.id, "from the browser") == (True, "")
+        await asyncio.wait_for(one, 5)
+        await _close_connector(edge, None)
+        keys(" keV band\r")
+        await asyncio.sleep(0.3)
+        return _kinds(control)
+
+    inboxes = _terminal(run, monkeypatch)
+    assert all(entries == [] for entries in inboxes.values()), inboxes
+    assert "That line was not sent: the run ended" in capsys.readouterr().err

@@ -104,6 +104,25 @@ def test_a_decided_submission_names_no_reason_when_the_stop_comes(tmp_path, monk
     assert _submissions(rows) == open_now
 
 
+def test_a_close_with_no_reason_recorded_says_so(tmp_path, monkeypatch):
+    """Review F4 (main's ruling): a link's line that records no reason (``units.pipeline`` writes the merge flow's
+    ``result.reason``, which can be None) names its status and that no reason was recorded."""
+    rows = _lines(tmp_path, monkeypatch, *_open_lines(),
+                  ("gate.start", "coder", TAGS), ("gate.result", "coder", {**TAGS, "passed": True}),
+                  ("analyst.tool.link_record", "holder", {"group": GROUP, "brief_id": BRIEF, "link": 1,
+                                                          "status": "failed", "reason": None}))
+    assert _submissions(rows) == [("passed", None, "the link ended (status failed), no reason recorded")]
+
+
+def test_a_coding_program_that_did_not_start_names_no_reason_of_its_own(tmp_path, monkeypatch):
+    """Main's ruling on review F4: the coding program's start failure (``coder.start_failed``) gives a submission no
+    reason; the link's own line, when it comes, does."""
+    rows = _lines(tmp_path, monkeypatch, *_open_lines(),
+                  ("gate.start", "coder", TAGS), ("gate.result", "coder", {**TAGS, "passed": True}),
+                  ("coder.start_failed", "coder", {**TAGS, "error": "the binary is missing"}))
+    assert _submissions(rows) == [("passed", None, None)]
+
+
 # -- the link's brief, from the holder's own call row ---------------------------------------------------------
 
 #: Two briefs filed by one ``author_chain`` call, as the holder's ``tool_call`` row records its arguments (a JSON
