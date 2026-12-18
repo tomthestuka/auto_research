@@ -1135,24 +1135,38 @@ BUILD_HEARTBEAT_S = 300.0
 async def run_builds(builds: Any, *, record: Any, runner: Any) -> Any:
     """``builds(on_start)`` in a worker thread, with the ledger told what it builds (D1/D1b).
 
-    ``on_start(env_id, cause)`` (called from the thread as a fresh build begins) records
-    ``env.build.start``; every :data:`BUILD_HEARTBEAT_S` the build still running records
+    ``on_start(env_id, cause)`` (called from the thread as a fresh build begins) schedules, on the loop,
+    the record of ``env.build.start`` and then the state the heartbeat reads (the latest build
+    started, kept on the latest start), so a heartbeat never names a build before its start line has
+    landed; the thread never waits for the record, but before ``run_builds`` returns (or raises the
+    builds' exception) it awaits every start record on the loop, so each ``env.build.start`` lands
+    before the caller records the result and none is lost when the loop ends. No bound: the start
+    record is the ledger the caller writes next. A cancel does not wait for a start line. Every :data:`BUILD_HEARTBEAT_S` the build still running records
     ``env.build.progress``. Both are best effort: a progress note never changes what is built.
     ``record(event, *, level, summary, data)`` is the caller's ledger. A cancel (a /stop) stops
     ``runner``'s commands and re-raises; the builds' own exception propagates.
     """
     loop = asyncio.get_running_loop()
     building: dict[str, Any] = {}  # the latest build started: its env, cause and start time
+    starts: list[Any] = []  # the futures of the scheduled start records, awaited on the way out
+
+    async def record_start(env_id: str, cause: str | None, since: float) -> None:
+        try:
+            await record("env.build.start", level=2, summary=f"Building ar-{env_id} ({cause})",
+                         data={"env": env_id, "cause": cause})
+        except Exception:  # noqa: BLE001 — best effort: the start line never decides the builds
+            pass
+        # Only now may a heartbeat name this build; two starts' records may finish out of order.
+        if since >= building.get("since", since):
+            building.update(env=env_id, cause=cause, since=since)
 
     def on_start(env_id: str, cause: str | None) -> None:
-        building.update(env=env_id, cause=cause, since=time.monotonic())
-        try:
-            asyncio.run_coroutine_threadsafe(record(
-                "env.build.start", level=2, summary=f"Building ar-{env_id} ({cause})",
-                data={"env": env_id, "cause": cause},
-            ), loop)
-        except Exception:  # noqa: BLE001
-            pass
+        since = time.monotonic()
+        coro = record_start(env_id, cause, since)
+        try:  # the thread never waits on the record's future: a closed loop (a /stop) would hang it
+            starts.append(asyncio.run_coroutine_threadsafe(coro, loop))
+        except Exception:  # noqa: BLE001 — the loop is closed
+            coro.close()
 
     task = asyncio.ensure_future(asyncio.to_thread(builds, on_start))
     started = time.monotonic()
@@ -1176,6 +1190,7 @@ async def run_builds(builds: Any, *, record: Any, runner: Any) -> Any:
         runner.stop()
         task.cancel()
         raise
+    await asyncio.gather(*(asyncio.wrap_future(f) for f in starts))  # record_start never raises
     return task.result()
 
 
@@ -2620,9 +2635,10 @@ class AuthoringSession:
         killed; a queued one runs nothing), its candidate-environment tools are closed (a solve or
         build under way is killed), and from then on ``run_ci`` and the environment tools answer
         ``guard.stop.NOT_RUN`` and record no ``coder.ci.start``. The coder's program is interrupted
-        (``CodingPipeline.interrupt``, scheduled, never awaited: its turn in flight ends, so it makes no
-        further model request), then its drive is cancelled. The disconnect, the tree's reset and the
-        patch stay with :meth:`aclose`, in the run's teardown."""
+        (``CodingPipeline.interrupt``, started eagerly so it reads the turn in flight inside this call,
+        never awaited: its turn in flight ends, so it makes no further model request), then its drive
+        is cancelled. The disconnect, the tree's reset and the patch stay with :meth:`aclose`, in the
+        run's teardown."""
         if self._halted:
             return
         self._halted = True
@@ -2635,9 +2651,13 @@ class AuthoringSession:
                 runner.stop()
             if getattr(self, "_env_tools", None) is not None:
                 self._env_tools.close()
-            # The interrupt's task is made before the drive's cancel is sent: its first step (reading
-            # the turn in flight) runs before the drive's cancel ends that turn on our side.
-            self._interrupting = asyncio.get_running_loop().create_task(self._interrupt_coder())
+            # The interrupt's task starts eagerly (``eager_start``, Python 3.12): its first step, the
+            # backend reading the turn in flight, runs here, inside halt, before the drive's cancel is
+            # sent. A lazily scheduled task would run after a drive wake-up already queued on the loop
+            # (the coder's reply just arrived), whose cancel ends the turn on our side and so leaves the
+            # interrupt nothing to read.
+            loop = asyncio.get_running_loop()  # bound first: no loop, no coroutine left unawaited
+            self._interrupting = asyncio.Task(self._interrupt_coder(), loop=loop, eager_start=True)
             task = getattr(self, "_drive_task", None)
             if task is not None and not task.done():
                 task.cancel()

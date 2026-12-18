@@ -12,7 +12,7 @@ dependencies:
   # LLM provider SDKs
   - anthropic>=0.40
   - openai>=1.50
-  - google-genai>=0.3
+  - google-genai>=3.6.1
   # orchestration + observability
   - langsmith>=0.1.130
   - litellm=1.110.2  # pinned: prices every call (observability.costs) through usage transformers litellm does not document

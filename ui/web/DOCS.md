@@ -21,7 +21,7 @@ ui/web/
                         inline script: the CSP)
   public/theme-init.js  draws light or dark before first paint (copied to dist/ as is)
   vite.config.ts        React + Tailwind v4 plugins; the source-hash plugin (dist/source-hash.txt)
-  vitest.config.ts      jsdom, the test setup files (not part of the bundle)
+  vitest.config.ts      jsdom, the test setup files, a 15 s per-test limit (not part of the bundle)
   components.json       shadcn/ui CLI settings (new-york style, Tailwind v4, `@/` aliases)
   scripts/gen-types.mjs src/types/api.ts from the server's OpenAPI file (`npm run types`)
   dist/                 the built bundle, committed (running the UI needs no Node)
@@ -1020,3 +1020,7 @@ theme", "Collapse sidebar" / "Expand sidebar", "New run"; on the new-run page "<
   (`links:<holder>`, "<n> coding links", its links' states with counts, their summed spend, the most active colour),
   folded by default; a click toggles it, a selection inside expands it; `MapNode.expanded` (`aria-expanded`); the
   legend counts units from the stream. `dist/` rebuilt.
+- 2026-12-17 — Module test_health row U1: the web suite owns its per-test limit, `testTimeout: 15000` in
+  `vitest.config.ts` (Vitest's default was 5 s). Measured: slowest test 2.6 s on an idle machine, 4.3 s with 6 cores
+  busy, 5.05 s (timed out) beside the full Python suite at `-n 4`; the time is CPU share (each test renders the whole
+  app in jsdom), not a defect.

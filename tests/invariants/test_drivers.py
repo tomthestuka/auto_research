@@ -838,6 +838,24 @@ def test_a_tree_snapshot_names_each_change_and_passes_over_bytecode(tmp_path):
         f"+ {tmp_path / '__pycache__' / 'hidden.py'}", f"+ {tmp_path / 'empty'}", f"+ {tmp_path / 'link'}"])
 
 
+def test_a_tree_snapshot_passes_over_vites_cache_and_sees_every_other_write_under_node_modules(tmp_path):
+    """Vitest rewrites ``ui/web/node_modules/.vite/vitest/<hash>/results.json`` at each run, so a web suite
+    run beside an invariant test (the full suite at ``-n 4``, an agent's run through a linked
+    ``node_modules``) is no write of the turn; any other write under ``node_modules`` still is."""
+    package = tmp_path / "ui" / "web" / "node_modules" / "pkg"
+    package.mkdir(parents=True)
+    (package / "index.js").write_text("a", encoding="utf-8")
+    before = d.tree_snapshot(tmp_path)
+    cache = tmp_path / "ui" / "web" / "node_modules" / ".vite" / "vitest" / "da39a3ee"
+    cache.mkdir(parents=True)
+    (cache / "results.json").write_text("{}", encoding="utf-8")
+    (package / "index.js").write_text("a planted write", encoding="utf-8")
+    (package / "new.js").write_text("b", encoding="utf-8")
+
+    assert d.tree_changes(before, d.tree_snapshot(tmp_path)) == sorted([
+        f"~ {package / 'index.js'}", f"+ {package / 'new.js'}"])
+
+
 def test_stop_briefs_the_child_warns_then_stops_it_through_production(tmp_path):
     """``Run.stop`` (row S6): the worker is briefed by the coordinator's rebrief, its model held on its second
     call; the coordinator's first stop is answered with the warning (the worker is in its turn), the

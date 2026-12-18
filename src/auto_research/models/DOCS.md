@@ -887,3 +887,4 @@ Compacted 2026-11-21 (D1), 2026-11-30 and 2026-12-02 (by period); detail in git 
 - 2026-12-05 — Row ON: `overseer` described as every run's seat (no switch), called at the first spawn.
 - 2026-12-08 — The live context-editing cell retired (the path is off by ruling B12); its mentions here and in `env.py` say so.
 - 2026-12-17 — Module small_defects, row 5: `check_member_media` carries the checklist's `not_run_after_failure = "not sent"` marker; a failed earlier check (installer audit: `required_env`) no longer lets its paid requests go out.
+- 2026-12-17 — Module test_health, review fixes R1: google-genai 3.6.1's six new `Part` fields and the `MEDIA_PROCESSING` hosted tool type are recorded in the Part census (none is a call or its result); the Google adapter's `_has_unresolved_server_tool` docstring names agentic video's media processing among Gemini's hosted tools.

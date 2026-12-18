@@ -145,8 +145,9 @@ def _part_to_dict(part: Any) -> dict[str, Any]:
 def _has_unresolved_server_tool(parts: list) -> bool:
     """Does this turn hold a server-executed call with no result part? (A1)
 
-    Gemini's hosted tools (Google Search, Maps, URL context, File Search, code execution) run on
-    Google's servers, and the vendor documents the whole round trip as landing in one response:
+    Gemini's hosted tools (Google Search, Maps, URL context, File Search, code execution, agentic
+    video's media processing) run on Google's servers, and the vendor documents the whole round
+    trip as landing in one response:
     *"For built-in tools … the entire process happens within one API call"* and *"In a single
     response, the API returns the `toolCall` and `toolResponse` parts for the built-in tool call.
     For the function (custom tool) call, the API returns the `functionCall` call part, to which

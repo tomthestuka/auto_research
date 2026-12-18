@@ -10,12 +10,19 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
+
 from tests.test_env_tools import _reconcile_setup
 from tests.doubles import WholeEventMonitor as _Ledger
 
 
 
 def test_a_long_build_records_its_start_and_a_heartbeat_until_it_ends(tmp_path, monkeypatch):
+    """The build's window (`env.build.start` to `env.build`) is the unit judged: every heartbeat in it
+    names the environment building, the last names ar-built, none follows the result. The thread reaches
+    `on_start` only after the reconcile's checks (validate, definitions, build records, human
+    environments), which can outlast one interval; a heartbeat before the start names no environment
+    (`env: None`, production's answer when nothing has started), so how many come first is not judged."""
     from tests.test_env_build import _fake_conda
 
     from auto_research.graph import runtime
@@ -39,13 +46,16 @@ def test_a_long_build_records_its_start_and_a_heartbeat_until_it_ends(tmp_path, 
     [start] = mon.of("env.build.start")
     assert start["data"] == {"env": "built", "cause": "missing"}
     assert start["summary"] == "Building ar-built (missing)" and start["level"] == 2
-    beats = mon.of("env.build.progress")
-    assert len(beats) >= 2, "the ledger hears from a running build at every interval"
-    assert all(b["data"]["env"] == "built" for b in beats)
-    assert "ar-built" in beats[-1]["summary"]
-    # In order: the start, the heartbeats while it ran, then the build's own result.
-    assert names.index("env.build.start") < names.index("env.build.progress") < names.index("env.build")
-    assert not [n for n in names[names.index("env.build"):] if n == "env.build.progress"]
+    first, last = names.index("env.build.start"), names.index("env.build")
+    before, within, after = (
+        [e for e in mon.events[lo:hi] if e["event"] == "env.build.progress"]
+        for lo, hi in ((0, first), (first, last), (last, len(names)))
+    )
+    assert len(within) >= 2, "the ledger hears from a running build at every interval"
+    assert all(b["data"]["env"] == "built" for b in within)
+    assert "ar-built" in within[-1]["summary"]
+    assert not after, "no heartbeat follows the build's result"
+    assert all(b["data"]["env"] is None for b in before), "before the start no environment is named"
 
 
 def test_a_quick_reconcile_records_no_heartbeat(tmp_path, monkeypatch):
@@ -145,3 +155,70 @@ def test_the_commit_time_build_records_its_start_and_a_heartbeat(tmp_path, monke
     assert len(mon.of("env.build.progress")) >= 2
     [built] = mon.of("env.build")
     assert built["data"]["fresh"] == "missing"
+
+
+def test_no_heartbeat_names_a_build_before_its_start_is_recorded(tmp_path, monkeypatch):
+    """A slow ledger on `env.build.start` (the record awaits before it lands) must not let a heartbeat
+    name `ar-built` first: the start is recorded, then the state the heartbeat reads is set."""
+    from tests.test_env_build import _fake_conda
+
+    from auto_research.graph import runtime
+    from auto_research.sandbox import env_build
+
+    toolkit, _folder, _ = _reconcile_setup(tmp_path, monkeypatch)
+    fake = _fake_conda([])
+
+    class _SlowConda(env_build.StoppableRunner):
+        def __call__(self, argv, **kwargs):
+            time.sleep(0.15)
+            return fake(argv, **kwargs)
+
+    class _SlowStartLedger(_Ledger):
+        async def record(self, team, event, **fields):
+            if event == "env.build.start":
+                await asyncio.sleep(0.3)  # several heartbeat intervals before the start lands
+            await super().record(team, event, **fields)
+
+    monkeypatch.setattr(env_build, "StoppableRunner", _SlowConda)
+    monkeypatch.setattr("auto_research.sandbox.merge_flow.BUILD_HEARTBEAT_S", 0.05)
+    mon = _SlowStartLedger()
+
+    asyncio.run(runtime._reconcile_environments(toolkit, mon))
+
+    names = [e["event"] for e in mon.events]
+    first = names.index("env.build.start")
+    before = [e for e in mon.events[:first] if e["event"] == "env.build.progress"]
+    assert before, "the slow start record spans heartbeats (the condition this test needs)"
+    assert all(b["data"]["env"] is None for b in before), [b["summary"] for b in before]
+
+
+def test_the_build_start_is_recorded_before_the_result_the_caller_records_next(tmp_path, monkeypatch):
+    """A build that ends while the ledger is still recording `env.build.start` (a slow ledger, a fast
+    build): `run_builds` waits for the start lines before it returns, so the caller's `env.build`
+    follows them in the ledger and no start line is lost when the loop ends."""
+    from tests.test_env_build import _fake_conda
+
+    from auto_research.graph import runtime
+    from auto_research.sandbox import env_build
+
+    toolkit, _folder, _ = _reconcile_setup(tmp_path, monkeypatch)
+    fake = _fake_conda([])
+
+    class _Conda(env_build.StoppableRunner):
+        def __call__(self, argv, **kwargs):
+            return fake(argv, **kwargs)  # no delay: the build ends well inside the start's record
+
+    class _SlowStartLedger(_Ledger):
+        async def record(self, team, event, **fields):
+            if event == "env.build.start":
+                await asyncio.sleep(0.5)
+            await super().record(team, event, **fields)
+
+    monkeypatch.setattr(env_build, "StoppableRunner", _Conda)
+    mon = _SlowStartLedger()
+
+    asyncio.run(runtime._reconcile_environments(toolkit, mon))
+
+    names = [e["event"] for e in mon.events]
+    assert "env.build.start" in names and "env.build" in names, names
+    assert names.index("env.build.start") < names.index("env.build"), names

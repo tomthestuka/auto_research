@@ -2331,6 +2331,9 @@ REPO = Path(__file__).resolve().parents[2]
 #: Folders a snapshot passes over: version control, the test runner's cache, and the editors' and
 #: agents' own session folders.
 _SNAPSHOT_SKIP = frozenset({".git", ".pytest_cache", ".claude", ".codex", ".agents"})
+#: Cache folders a snapshot passes over, relative to each walked root: Vitest rewrites its results there
+#: at each run of the web suite (the rest of ``node_modules`` stays in view).
+_SNAPSHOT_CACHES = (Path("ui", "web", "node_modules", ".vite"),)
 
 
 def tree_snapshot(*roots: Path | str) -> dict[str, tuple[int, ...]]:
@@ -2338,7 +2341,8 @@ def tree_snapshot(*roots: Path | str) -> dict[str, tuple[int, ...]]:
     run's analysis environment), links not followed: each file and link with its inode, size,
     modification and change times; each folder by its presence. Passed over: bytecode files and
     their ``__pycache__`` folders' presence (the test process writes them), :data:`_SNAPSHOT_SKIP`
-    except the repository's ``.git/config`` and ``.git/hooks/``, and the repository's ``logs/`` and
+    except the repository's ``.git/config`` and ``.git/hooks/``, :data:`_SNAPSHOT_CACHES` (Vite's cache
+    under ``ui/web/node_modules``, which Vitest rewrites), and the repository's ``logs/`` and
     ``tmp_*`` working files (written by the developers' own tools). Compare with :func:`tree_changes`."""
     found: dict[str, tuple[int, ...]] = {}
 
@@ -2355,10 +2359,12 @@ def tree_snapshot(*roots: Path | str) -> dict[str, tuple[int, ...]]:
         walks.append(REPO / ".git" / "hooks")
         stamp(str(REPO / ".git" / "config"))
     for root in walks:
+        caches = {os.path.join(root, c) for c in _SNAPSHOT_CACHES}
         for folder, dirs, files in os.walk(root):
             top = Path(folder) == REPO
             dirs[:] = [d for d in dirs if d == "__pycache__" or d not in _SNAPSHOT_SKIP
-                       and not (top and (d == "logs" or d.startswith("tmp_")))]
+                       and not (top and (d == "logs" or d.startswith("tmp_")))
+                       and os.path.join(folder, d) not in caches]
             for name in dirs:
                 if name != "__pycache__":
                     stamp(os.path.join(folder, name), folder=True)

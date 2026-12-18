@@ -249,6 +249,24 @@ def test_a_spent_budget_opens_grace_by_a_steer_counts_down_on_the_doors_results_
     assert results and "grace round(s) left" in results[-1].results[-1].content
 
 
+def test_a_slow_driver_still_ends_the_turn_at_the_spent_window():
+    """As the spent-window test with the driver slow over each request (its model-turn record taking
+    many loop passes, as on a loaded machine): the runtime steps on only once the driver has read
+    its events and waits for the next, as an SDK's pre-tool hook holds its calls, so the door runs
+    the window's requests only and the turn ends before the runtime samples again."""
+    class Slow(RecordingLoopHost):
+        async def model_turn(self, response, iteration, *, in_history, definitions):
+            for _ in range(200):  # the ledger's write, slowed (load lies outside the code)
+                await asyncio.sleep(0)
+            await super().model_turn(response, iteration, in_history=in_history, definitions=definitions)
+
+    driven, runtime, host, turn, door = _driven([Calls([(WORK, {})])] * 6, cap=2, grace=1, host=Slow())
+    with pytest.raises(ReactBudgetExhausted):
+        _run(driven)
+    assert runtime.requests == 3 and door.ran == [WORK] * 3, (runtime.requests, door.ran)
+    assert turn.closed == "exhausted" and runtime.interrupts == 1
+
+
 def test_a_turn_end_in_the_last_grace_request_files():
     driven, _, host, turn, _ = _driven([Calls([(WORK, {})]), Calls([(WORK, {})]),
                                         Calls([(END, {"summary": "s"})])], cap=2, grace=1)

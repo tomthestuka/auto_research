@@ -471,7 +471,7 @@ build — `env_build.build(..., on_build=)` reports why it did not reuse the pre
 `stale`, `unjailed` — a record an unjailed build wrote before D25 —, `interrupted`; the reconcile
 adds `drift`), a reused prefix is not
 announced — and every `BUILD_HEARTBEAT_S` (5 min) `env.build.progress` naming the latest build
-started and the minutes elapsed; a fresh build's result reads `built` with that cause (its entry
+started (named only once its start line is recorded: the thread schedules the record on the loop, which sets the heartbeat's state after it; the thread never waits on it, but `run_builds` awaits every start record on the loop before it returns or raises the builds' exception, so each start line lands before the caller records the result, with no bound; a cancel does not wait for one) and the minutes elapsed; a fresh build's result reads `built` with that cause (its entry
 from `build_committed_environments` carries `fresh`, set as the build starts). The build
 after a direct-branch commit (`AuthoringSession._build_environments`, through the module function
 `build_commit_environments(toolkit_root, manifest, target, *, monitor, commit_sha) -> str`, which K8's
@@ -2512,9 +2512,11 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   `control`; a link registered while the run is ending passes the run's; §9.3.1): synchronous,
   idempotent, never raising. Stops every coder CI run (`_ci_closed`, each runner: a run under way ends
   `stopped`, its pytest killed), closes the candidate environments (a solve or build under way killed),
-  schedules `_interrupt_coder` (the backend's `interrupt`, never awaited; a failure recorded
-  `coder.interrupt.error`), made before the drive's cancel so it reads the turn in flight first, then
-  cancels the drive task. From then on `run_ci` and the environment tools (`env_solve`, `env_pin_wheels`,
+  starts `_interrupt_coder` as an eager task (`asyncio.Task(..., eager_start=True)`: the backend's
+  `interrupt` reads the turn in flight before its first await, so inside `halt` (the contract on
+  `CodingPipeline.interrupt`), never awaited; the loop is bound before the coroutine is built; a failure recorded
+  `coder.interrupt.error`), so it reads the turn before a drive wake-up already queued on the loop can
+  end it, then cancels the drive task. From then on `run_ci` and the environment tools (`env_solve`, `env_pin_wheels`,
   `cand_env_activate`, through `merge_flow._SessionEnvTools`, the wrapper over the attempt's `CandidateEnvs` that the backend
   is handed and the session keeps) answer
   `guard.stop.NOT_RUN.format(name=<tool>)` (a `run_ci` halted while it records its read of the brief
@@ -2822,3 +2824,6 @@ says otherwise.
 - 2026-12-17 — Module stage_retry, row SR1: `AuthoringSession.gate_stage` / `review_stage` (tenacity `AsyncRetrying` under `tool_author_stage_retries`, a `pipeline.stage.retry` line before each wait, the wait ending at the halt), `review.review_failure` / `ReviewFailure` (the classification moved from `react._colead_failure`), `merge_flow.stage_retries`, `infrastructure_cause`, `STAGE_RETRY_EVENT`; `colead_refunds` / `infra_refunds` removed.
 - 2026-12-17 — Module stage_retry, row SR2: the landing's re-gate and re-review at a moved base run through `gate_stage` / `review_stage`; a give-back for a spent or recurring infrastructure re-gate (`infrastructure`) or co-lead failure (new reason `colead`) counts the submission (`merge_queue.COUNTED_RETURNS`, main's ruling Q2; `pipeline.land.returned` carries `counted`); a conflict, a failing CI, a rejection and the root checkout stay refunded; commit failures are not retried (Q1).
 - 2026-12-17 — Module stage_retry, review fixes: the stage wait is tenacity's own sleep (`_halt_event` and `_wait_unless_halted` dropped: every path that halts a session also cancels the holder's task); `review_stage` keeps its halted check between attempts (pinned by a test: a stop during a landing's re-review starts no second review turn); two residuals recorded (a landing's re-review retries outside a chain; one snapshot per gate attempt).
+- 2026-12-17 — Module test_health, row H1: `AuthoringSession.halt` starts the coder's interrupt as an eager task, so the backend reads the turn in flight inside `halt`; a stop landing while the coder's reply had already woken the drive no longer misses the coder's turn.
+- 2026-12-17 — Module test_health, rows T1, T3, T4: `run_builds` records `env.build.start` on the loop first and only then sets the state the heartbeat reads (kept on the latest start; the build thread never waits on the record), so a heartbeat never names a build ahead of its start line; `AuthoringSession.halt` binds the running loop before building the interrupt coroutine and `CodingPipeline.interrupt` states that it reads the turn before its first await; `environment.yml` pins `google-genai>=3.6.1`.
+- 2026-12-17 — Module test_health, review fixes R1: `run_builds` awaits the start records its thread scheduled before it returns or raises (a start line landed after the caller's `env.build`, or was lost when the loop ended first; a cancel still waits for none); the halt test (H1) asserts its window (the backend's turn in flight, the drive's wake-up queued ahead of the stop) and names its Codex case a guard that passes on the old halt by design.

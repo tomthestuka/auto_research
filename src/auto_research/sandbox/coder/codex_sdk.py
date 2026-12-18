@@ -542,8 +542,9 @@ class CodexBackend(CodingPipeline):
         """The app-server's ``turn/interrupt`` of the turn in flight (``openai_codex`` 0.171
         ``Client.turn_interrupt(thread_id, turn_id)``; its turn handle's ``interrupt``: "Request
         interruption of this active turn", ``openai_codex/api.py``): Codex ends the turn and makes no
-        further model request in it. Nothing when no turn is in flight; read before the first await,
-        so a cancel of the drive arriving next cannot clear it first."""
+        further model request in it. Nothing when no turn is in flight; read before the first await
+        (the caller starts this eagerly, so that read runs inside its call), so a cancel of the drive
+        arriving next cannot clear it first."""
         import asyncio
 
         from openai_codex.errors import JsonRpcError

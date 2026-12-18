@@ -1228,6 +1228,11 @@ def test_google_hosted_part_census_catches_an_sdk_that_grows_one():
     known_non_hosted = {
         "text", "thought", "thought_signature", "function_call", "function_response",
         "inline_data", "file_data", "video_metadata", "media_resolution", "part_metadata",
+        # google-genai 3.6 (classified 2026-12-17 from the SDK's field descriptions): metadata and
+        # settings beside an `inline_data`/`file_data`/`text` part, and the output-only transcription
+        # of an audio part; none is a call or its result.
+        "audio_metadata", "audio_transcription", "document_metadata", "media_processing",
+        "speech_metadata", "spreadsheet_metadata",
     }
     unclassified = set(gtypes.Part.model_fields) - hosted - known_non_hosted
     assert not unclassified, (
@@ -1237,10 +1242,15 @@ def test_google_hosted_part_census_catches_an_sdk_that_grows_one():
 
 
 def test_google_tool_type_census():
-    """A new hosted tool type means re-reading the vendor's pairing rule for it."""
+    """A new hosted tool type means re-reading the vendor's pairing rule for it.
+
+    MEDIA_PROCESSING (google-genai 3.6, read 2026-12-17): agentic video understanding, opt-in per
+    video part (`media_processing: AGENTIC`; static is the default on every model), its call and
+    result returned in one response paired by id (aistudio.google.com/docs/video-understanding),
+    so the id-paired arm of `_has_unresolved_server_tool` covers it; the adapter sends no video."""
     from google.genai import types as gtypes
 
     assert [e.value for e in gtypes.ToolType] == [
         "TOOL_TYPE_UNSPECIFIED", "GOOGLE_SEARCH_WEB", "GOOGLE_SEARCH_IMAGE",
-        "URL_CONTEXT", "GOOGLE_MAPS", "FILE_SEARCH",
+        "URL_CONTEXT", "GOOGLE_MAPS", "FILE_SEARCH", "MEDIA_PROCESSING",
     ]
