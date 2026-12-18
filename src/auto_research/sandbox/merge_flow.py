@@ -1138,13 +1138,17 @@ async def run_builds(builds: Any, *, record: Any, runner: Any) -> Any:
     ``on_start(env_id, cause)`` (called from the thread as a fresh build begins) schedules, on the loop,
     the record of ``env.build.start`` and then the state the heartbeat reads (the latest build
     started, kept on the latest start), so a heartbeat never names a build before its start line has
-    landed; the thread never waits for the record. Every :data:`BUILD_HEARTBEAT_S` the build still running records
+    landed; the thread never waits for the record, but before ``run_builds`` returns (or raises the
+    builds' exception) it awaits every start record on the loop, so each ``env.build.start`` lands
+    before the caller records the result and none is lost when the loop ends. No bound: the start
+    record is the ledger the caller writes next. A cancel does not wait for a start line. Every :data:`BUILD_HEARTBEAT_S` the build still running records
     ``env.build.progress``. Both are best effort: a progress note never changes what is built.
     ``record(event, *, level, summary, data)`` is the caller's ledger. A cancel (a /stop) stops
     ``runner``'s commands and re-raises; the builds' own exception propagates.
     """
     loop = asyncio.get_running_loop()
     building: dict[str, Any] = {}  # the latest build started: its env, cause and start time
+    starts: list[Any] = []  # the futures of the scheduled start records, awaited on the way out
 
     async def record_start(env_id: str, cause: str | None, since: float) -> None:
         try:
@@ -1159,8 +1163,8 @@ async def run_builds(builds: Any, *, record: Any, runner: Any) -> Any:
     def on_start(env_id: str, cause: str | None) -> None:
         since = time.monotonic()
         coro = record_start(env_id, cause, since)
-        try:  # never wait on the record's future: a closed loop (a /stop) would hang the thread
-            asyncio.run_coroutine_threadsafe(coro, loop)
+        try:  # the thread never waits on the record's future: a closed loop (a /stop) would hang it
+            starts.append(asyncio.run_coroutine_threadsafe(coro, loop))
         except Exception:  # noqa: BLE001 — the loop is closed
             coro.close()
 
@@ -1186,6 +1190,7 @@ async def run_builds(builds: Any, *, record: Any, runner: Any) -> Any:
         runner.stop()
         task.cancel()
         raise
+    await asyncio.gather(*(asyncio.wrap_future(f) for f in starts))  # record_start never raises
     return task.result()
 
 

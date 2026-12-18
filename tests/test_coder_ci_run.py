@@ -698,8 +698,10 @@ def test_a_stop_interrupts_the_coders_turn_in_flight_and_starts_no_other(runtime
 
 
 @pytest.mark.parametrize("runtime", [
-    "claude-agent-sdk",
-    "openai-codex",  # a guard: the fake Codex turn's reads are threads, so this window does not open on it
+    pytest.param("claude-agent-sdk", id="claude-agent-sdk"),
+    # A guard, passing on the old halt by design: the fake Codex turn's reads are threads, so the window
+    # (the drive's wake-up queued ahead of the stop) does not open on it; only the turn in flight is asserted.
+    pytest.param("openai-codex", id="openai-codex-guard-passes-on-old-halt"),
 ])
 def test_a_stop_landing_while_the_coders_reply_wakes_the_drive_still_interrupts_its_turn(
         runtime, tmp_path, monkeypatch):
@@ -707,7 +709,12 @@ def test_a_stop_landing_while_the_coders_reply_wakes_the_drive_still_interrupts_
     drive's wake-up is queued on the loop, when the run's stop request reaches the session. The halt reads the turn
     in flight before the drive's cancel can end it on our side (``AuthoringSession.halt``), so the
     program is interrupted all the same. The loop is held past the fake's 5 ms read step, then yields
-    twice, so the drive's wake-up is queued ahead of the stop; the bound is a hang guard."""
+    twice, so the drive's wake-up is queued ahead of the stop; the bound is a hang guard.
+
+    The window is asserted, so a timing shift cannot make the test pass vacuously on the old halt: at the
+    moment the stop request is made the backend's turn is in flight and, on the Claude runtime, the
+    drive task's awaited future is already done (its wake-up queued on the loop, its cancel not yet
+    sent). The Codex case is a guard that passes on the old halt by design; it asserts the turn in flight only."""
     from auto_research.models.types import RoleModelConfig
     from tests.doubles import fake_coder
     from tests.invariants.drivers import open_run
@@ -741,6 +748,11 @@ def test_a_stop_landing_while_the_coders_reply_wakes_the_drive_still_interrupts_
                 time.sleep(0.05)  # the fake's read step comes due while the loop is held
                 await asyncio.sleep(0)  # the loop's next pass runs its due timer after this task's step,
                 await asyncio.sleep(0)  # so on the pass after, the drive's wake-up is queued ahead of it
+                # The window's precondition, read in the same step as the stop request below.
+                backend, drive = session._backend, session._drive_task
+                in_flight = (backend._in_turn if runtime == "claude-agent-sdk"
+                             else backend._turn_id is not None)
+                wake_queued = drive._fut_waiter is not None and drive._fut_waiter.done()
                 # The stop request itself (``RunControl.request_stop``, which ``/stop`` reaches after
                 # recording the command): the command's own awaits would let the queued wake-up run first.
                 run.control.request_stop("human /stop", by="human")
@@ -750,14 +762,17 @@ def test_a_stop_landing_while_the_coders_reply_wakes_the_drive_still_interrupts_
                             await asyncio.sleep(0.01)
                 except TimeoutError:
                     pass
-                return list(program.log)
+                return list(program.log), in_flight, wake_queued
             finally:
                 run.control.authoring_sessions.pop("analyst_lead/link1", None)
                 await session.aclose()
                 program.release.set()
                 release.set()
 
-    log = asyncio.run(go())
+    log, in_flight, wake_queued = asyncio.run(go())
+    assert in_flight, "the backend's turn was in flight when the halt ran"
+    if runtime == "claude-agent-sdk":
+        assert wake_queued, "the drive's wake-up was queued ahead of the stop"
     assert "interrupted" in log, log
 
 
